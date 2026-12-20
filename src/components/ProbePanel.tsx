@@ -1,0 +1,331 @@
+import { useEffect, useState } from 'react';
+import {
+  AlertCircle,
+  Check,
+  Copy,
+  Download,
+  Film,
+  Image as ImageIcon,
+  Music,
+  Plus,
+  X,
+} from 'lucide-react';
+import type { FormatOption, MediaCategory, ProbeResult } from '../types';
+import { formatBytes, formatDuration, getPlatformMeta, thumbProxyUrl } from '../lib/format';
+import { PlatformIcon } from './PlatformIcon';
+
+interface ProbePanelProps {
+  probe: ProbeResult;
+  defaultConnections: number;
+  ytdlpAvailable: boolean;
+  onClose: () => void;
+  onStartDownload: (payload: {
+    url: string;
+    resolvedUrl: string | null;
+    title: string;
+    filename: string;
+    platform: ProbeResult['platform'];
+    category: MediaCategory;
+    formatId: string;
+    formatLabel: string;
+    container: string;
+    thumbnailUrl: string | null;
+    sizeBytes: number | null;
+    connections: number;
+    ytdlpFormat?: string;
+    startImmediately: boolean;
+  }) => Promise<void>;
+}
+
+export function ProbePanel({
+  probe,
+  defaultConnections,
+  ytdlpAvailable,
+  onClose,
+  onStartDownload,
+}: ProbePanelProps) {
+  const [selectedCategory, setSelectedCategory] = useState<MediaCategory>(probe.category);
+  const [selectedFormatId, setSelectedFormatId] = useState<string>('');
+  const [connections, setConnections] = useState<number>(defaultConnections);
+  const [filename, setFilename] = useState<string>(probe.title);
+  const [submitting, setSubmitting] = useState(false);
+  const [imgBroken, setImgBroken] = useState(false);
+  const [copiedCmd, setCopiedCmd] = useState(false);
+
+  const filteredFormats = probe.formats.filter((f) => f.category === selectedCategory);
+
+  useEffect(() => {
+    setSelectedCategory(probe.category);
+    setFilename(probe.title);
+    setImgBroken(false);
+  }, [probe]);
+
+  useEffect(() => {
+    if (!filteredFormats.some((f) => f.id === selectedFormatId)) {
+      const preferred =
+        filteredFormats.find((f) => f.directMatch) || filteredFormats[0];
+      if (preferred) setSelectedFormatId(preferred.id);
+    }
+  }, [selectedCategory, filteredFormats, selectedFormatId]);
+
+  const activeFormat: FormatOption | undefined =
+    filteredFormats.find((f) => f.id === selectedFormatId) || filteredFormats[0];
+
+  const meta = getPlatformMeta(probe.platform);
+  const proxiedThumb = thumbProxyUrl(probe.thumbnailUrl);
+  const durationLabel = formatDuration(probe.durationSec);
+
+  const handleSubmit = async (startImmediately: boolean) => {
+    if (!activeFormat || submitting) return;
+    setSubmitting(true);
+    try {
+      const resolvedUrl =
+        activeFormat.sourceUrl ||
+        (probe.isDirectMedia ? probe.url : null);
+      await onStartDownload({
+        url: probe.url,
+        resolvedUrl,
+        title: filename.trim() || probe.title,
+        filename: `${(filename.trim() || probe.title).replace(/\.[a-z0-9]{2,5}$/i, '')}.${activeFormat.container}`,
+        platform: probe.platform,
+        category: activeFormat.category,
+        formatId: activeFormat.id,
+        formatLabel: activeFormat.shortLabel,
+        container: activeFormat.container,
+        thumbnailUrl: probe.thumbnailUrl,
+        sizeBytes: activeFormat.sizeBytes ?? probe.contentLength,
+        connections,
+        ytdlpFormat: activeFormat.ytdlpFormat,
+        startImmediately,
+      });
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleCopyInstall = async () => {
+    try {
+      await navigator.clipboard.writeText('pip install -U yt-dlp');
+      setCopiedCmd(true);
+      setTimeout(() => setCopiedCmd(false), 1800);
+    } catch {
+      // Clipboard blocked in some frames
+    }
+  };
+
+  const categoryTabs: Array<{ id: MediaCategory; label: string; icon: typeof Film }> = [
+    { id: 'video', label: 'Video', icon: Film },
+    { id: 'audio', label: 'Audio', icon: Music },
+    { id: 'image', label: 'Image', icon: ImageIcon },
+  ];
+
+  const needsToolWarning =
+    activeFormat?.needsTool && !ytdlpAvailable && !activeFormat.sourceUrl;
+
+  return (
+    <section className="animate-subtle-rise rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] overflow-hidden">
+      <div className="flex flex-col md:flex-row items-stretch">
+        {/* Preview Thumbnail Column */}
+        <div className="relative md:w-[300px] lg:w-[340px] shrink-0 bg-slate-100 dark:bg-[#0B0F17] border-b md:border-b-0 md:border-r border-slate-200 dark:border-slate-800">
+          {proxiedThumb && !imgBroken ? (
+            <img
+              src={proxiedThumb}
+              alt={probe.title}
+              referrerPolicy="no-referrer"
+              onError={() => setImgBroken(true)}
+              className="h-48 md:h-full w-full object-cover"
+            />
+          ) : (
+            <div className="flex h-48 md:h-full w-full flex-col items-center justify-center gap-2 bg-gradient-to-br from-slate-200/70 to-slate-100 dark:from-slate-800/60 dark:to-[#0B0F17] p-6 text-center">
+              <span className={meta.colorClass}>
+                <PlatformIcon platform={probe.platform} className="w-9 h-9 opacity-90" />
+              </span>
+              <span className="text-xs font-medium text-slate-600 dark:text-slate-400">
+                {probe.platformName}
+              </span>
+            </div>
+          )}
+          <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 via-black/40 to-transparent px-4 py-3 flex items-center justify-between text-xs text-white/95">
+            <span className="flex items-center gap-1.5 font-medium">
+              <PlatformIcon platform={probe.platform} className="w-3.5 h-3.5" />
+              {probe.platformName}
+            </span>
+            {durationLabel && (
+              <span className="font-mono tabular-nums">{durationLabel}</span>
+            )}
+          </div>
+        </div>
+
+        {/* Details & Format Selector Column */}
+        <div className="flex-1 min-w-0 p-5 md:p-6 flex flex-col gap-5">
+          {/* Header Row */}
+          <div className="flex items-start justify-between gap-4">
+            <div className="min-w-0 flex-1">
+              <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-slate-100 leading-snug truncate">
+                {probe.title}
+              </h2>
+              <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500 dark:text-slate-400">
+                <span>{probe.author}</span>
+                <span aria-hidden="true">·</span>
+                <span>{probe.supportsRanges ? 'Resume supported' : 'Single stream'}</span>
+                {probe.contentLength ? (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="font-mono tabular-nums">{formatBytes(probe.contentLength)}</span>
+                  </>
+                ) : null}
+                <span aria-hidden="true">·</span>
+                <span className="capitalize">{probe.engineUsed.replace('-', ' ')}</span>
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-lg p-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors shrink-0"
+              aria-label="Close preview"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+
+          {/* Media Type Tabs */}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="inline-flex items-center gap-1 rounded-lg bg-slate-100 dark:bg-[#0B0F17] p-1">
+              {categoryTabs.map((tab) => {
+                const Icon = tab.icon;
+                const active = selectedCategory === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setSelectedCategory(tab.id)}
+                    className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                      active
+                        ? 'bg-white dark:bg-[#1E293B] text-slate-900 dark:text-white shadow-sm'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                    }`}
+                  >
+                    <Icon className="h-3.5 w-3.5" />
+                    <span>{tab.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-400">
+              <span>Connections</span>
+              <div className="inline-flex items-center rounded-lg border border-slate-200 dark:border-slate-800 overflow-hidden">
+                {[1, 4, 8, 16].map((n) => (
+                  <button
+                    key={n}
+                    type="button"
+                    onClick={() => setConnections(n)}
+                    className={`px-2.5 py-1 font-mono text-xs tabular-nums transition-colors ${
+                      connections === n
+                        ? 'bg-blue-600 text-white font-medium'
+                        : 'bg-white dark:bg-[#0E131D] text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    {n}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* Quality Grid */}
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
+            {filteredFormats.map((fmt) => {
+              const selected = activeFormat?.id === fmt.id;
+              return (
+                <button
+                  key={fmt.id}
+                  type="button"
+                  onClick={() => setSelectedFormatId(fmt.id)}
+                  className={`flex flex-col items-start rounded-lg border px-3 py-2.5 text-left transition-colors ${
+                    selected
+                      ? 'border-blue-600 bg-blue-600/8 dark:bg-blue-500/12 text-slate-900 dark:text-white'
+                      : 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0E131D] text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-700'
+                  }`}
+                >
+                  <span className="text-xs font-semibold whitespace-nowrap">{fmt.shortLabel}</span>
+                  <span className="mt-0.5 font-mono text-[11px] tabular-nums text-slate-500 dark:text-slate-400">
+                    {fmt.resolution || fmt.bitrate || fmt.container.toUpperCase()}
+                  </span>
+                  {fmt.sizeBytes ? (
+                    <span className="mt-1 font-mono text-[11px] tabular-nums text-blue-600 dark:text-blue-400">
+                      {formatBytes(fmt.sizeBytes)}
+                    </span>
+                  ) : null}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Engine notice if social stream needs yt-dlp */}
+          {(needsToolWarning || (probe.note && !probe.canDownloadDirectly)) && (
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-lg border border-amber-500/30 bg-amber-500/8 px-3.5 py-2.5 text-xs text-amber-800 dark:text-amber-200">
+              <div className="flex items-start gap-2 min-w-0">
+                <AlertCircle className="h-4 w-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+                <span className="leading-relaxed">
+                  {needsToolWarning
+                    ? `${probe.platformName} pages require yt-dlp on the server host for full 4K/HD stream extraction. Switch to Image above to grab the cover thumbnail now, or paste a direct MP4/MP3/image link.`
+                    : probe.note}
+                </span>
+              </div>
+              {needsToolWarning && (
+                <button
+                  type="button"
+                  onClick={handleCopyInstall}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-amber-500/35 bg-white/80 dark:bg-slate-900/60 px-2.5 py-1.5 font-mono text-[11px] text-amber-900 dark:text-amber-200 hover:bg-white dark:hover:bg-slate-900 transition-colors whitespace-nowrap shrink-0"
+                >
+                  {copiedCmd ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                  <span>{copiedCmd ? 'Copied' : 'pip install -U yt-dlp'}</span>
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* Filename & Actions Row */}
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 pt-1 border-t border-slate-200 dark:border-slate-800">
+            <div className="flex-1 min-w-0 flex items-center rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0B0F17] px-3 py-2 focus-within:border-blue-500">
+              <input
+                type="text"
+                value={filename}
+                onChange={(e) => setFilename(e.target.value)}
+                aria-label="Output filename"
+                className="w-full min-w-0 bg-transparent text-sm text-slate-900 dark:text-slate-100 focus:outline-none"
+                placeholder="Save filename as..."
+              />
+              {activeFormat && (
+                <span className="ml-2 font-mono text-xs text-slate-500 dark:text-slate-400 shrink-0">
+                  .{activeFormat.container}
+                </span>
+              )}
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                disabled={submitting || !activeFormat}
+                onClick={() => void handleSubmit(false)}
+                className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0E131D] px-3.5 py-2 text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50 transition-colors whitespace-nowrap"
+              >
+                <Plus className="h-4 w-4" />
+                <span>Queue</span>
+              </button>
+              <button
+                type="button"
+                disabled={submitting || !activeFormat}
+                onClick={() => void handleSubmit(true)}
+                className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50 transition-colors whitespace-nowrap"
+              >
+                <Download className="h-4 w-4" />
+                <span>{submitting ? 'Starting…' : 'Start Download'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}

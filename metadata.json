@@ -1,0 +1,6 @@
+{
+  "name": "VeloGrab",
+  "description": "Multi-connection video, audio, and image download manager supporting YouTube, Instagram, Facebook, Snapchat, TikTok, Reddit, X, LinkedIn, and direct media links with 4K quality selection and FFmpeg conversion.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
