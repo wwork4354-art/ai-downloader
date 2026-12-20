@@ -1094,6 +1094,19 @@ async function startServer() {
     res.send(zipBuffer);
   });
 
+  // Ensure browsers always fetch the latest service worker without stale HTTP caching
+  app.get('/sw.js', (_req, res) => {
+    const swPath =
+      process.env.NODE_ENV === 'production'
+        ? path.resolve(process.cwd(), 'dist', 'sw.js')
+        : path.resolve(process.cwd(), 'public', 'sw.js');
+    if (!fs.existsSync(swPath)) return res.status(404).end();
+    res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    res.setHeader('Service-Worker-Allowed', '/');
+    res.sendFile(swPath);
+  });
+
   // Return JSON 404 for unknown API routes
   app.use('/api', (_req, res) => {
     res.status(404).json({ error: 'API route not found.' });
