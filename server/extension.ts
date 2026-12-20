@@ -18,48 +18,104 @@ function buildContentScript(appOrigin: string): string {
   const safeOriginJson = JSON.stringify(appOrigin);
   return `(() => {
   'use strict';
-  const VELOGRAB_ORIGIN = ${safeOriginJson};
-  const BTN_CLASS = 'velograb-floating-btn';
-  const STYLE_ID = 'velograb-floating-style';
+  const APP_ORIGIN = ${safeOriginJson};
+  const WRAP_CLASS = 'ai-dl-idm-wrap';
+  const STYLE_ID = 'ai-dl-idm-style';
 
-  if (location.origin === VELOGRAB_ORIGIN) return;
+  if (location.origin === APP_ORIGIN) return;
 
   function injectStyle() {
     if (document.getElementById(STYLE_ID)) return;
     const style = document.createElement('style');
     style.id = STYLE_ID;
     style.textContent = \`
-      .\${BTN_CLASS} {
+      .\${WRAP_CLASS} {
         position: fixed;
         z-index: 2147483646;
+        display: flex;
+        flex-direction: column;
+        align-items: flex-end;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        transition: opacity 150ms ease, transform 150ms ease;
+        user-select: none;
+      }
+      .\${WRAP_CLASS} .ai-dl-bar {
         display: inline-flex;
         align-items: center;
-        gap: 6px;
+        gap: 7px;
         padding: 7px 12px;
         border-radius: 8px;
-        border: 1px solid rgba(59, 130, 246, 0.55);
-        background: rgba(11, 15, 23, 0.92);
+        border: 1px solid rgba(59, 130, 246, 0.72);
+        background: rgba(11, 15, 23, 0.94);
         color: #f8fafc;
-        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
         font-size: 12px;
         font-weight: 600;
         line-height: 1;
-        letter-spacing: 0.01em;
         cursor: pointer;
-        box-shadow: 0 6px 20px rgba(0, 0, 0, 0.42);
+        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.48);
         backdrop-filter: blur(8px);
-        transition: opacity 150ms ease, transform 150ms ease, background 150ms ease;
-        user-select: none;
+        transition: background 140ms ease, border-color 140ms ease, transform 140ms ease;
       }
-      .\${BTN_CLASS}:hover {
+      .\${WRAP_CLASS} .ai-dl-bar:hover {
         background: #2563eb;
-        border-color: #60a5fa;
+        border-color: #93c5fd;
         transform: translateY(-1px);
       }
-      .\${BTN_CLASS} svg {
+      .\${WRAP_CLASS} .ai-dl-bar svg {
         width: 14px;
         height: 14px;
         flex-shrink: 0;
+      }
+      .\${WRAP_CLASS} .ai-dl-menu {
+        margin-top: 6px;
+        min-width: 216px;
+        border-radius: 10px;
+        border: 1px solid rgba(51, 65, 85, 0.9);
+        background: rgba(15, 23, 42, 0.97);
+        padding: 5px;
+        box-shadow: 0 14px 36px rgba(0, 0, 0, 0.56);
+        backdrop-filter: blur(12px);
+        display: none;
+      }
+      .\${WRAP_CLASS}.open .ai-dl-menu {
+        display: block;
+      }
+      .\${WRAP_CLASS} .ai-dl-menu-title {
+        padding: 5px 9px 4px;
+        font-size: 10px;
+        font-weight: 600;
+        letter-spacing: 0.04em;
+        color: #94a3b8;
+        text-transform: uppercase;
+      }
+      .\${WRAP_CLASS} .ai-dl-item {
+        width: 100%;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        border: 0;
+        border-radius: 6px;
+        background: transparent;
+        color: #f1f5f9;
+        font-size: 12px;
+        font-weight: 500;
+        padding: 7px 9px;
+        text-align: left;
+        cursor: pointer;
+        transition: background 120ms ease;
+      }
+      .\${WRAP_CLASS} .ai-dl-item:hover {
+        background: rgba(37, 99, 235, 0.85);
+        color: #ffffff;
+      }
+      .\${WRAP_CLASS} .ai-dl-item span.meta {
+        font-family: ui-monospace, SFMono-Regular, monospace;
+        font-size: 10px;
+        color: #93c5fd;
+      }
+      .\${WRAP_CLASS} .ai-dl-item:hover span.meta {
+        color: #dbeafe;
       }
     \`;
     (document.head || document.documentElement).appendChild(style);
@@ -73,46 +129,105 @@ function buildContentScript(appOrigin: string): string {
     return location.href;
   }
 
-  function sendToVeloGrab(url) {
-    const target = VELOGRAB_ORIGIN + '/?url=' + encodeURIComponent(url) + '&auto=1';
+  function openInAiDownloader(url, mode, quality) {
+    let target = APP_ORIGIN + '/?url=' + encodeURIComponent(url) + '&auto=1';
+    if (mode) target += '&mode=' + encodeURIComponent(mode);
+    if (quality) target += '&quality=' + encodeURIComponent(quality);
     window.open(target, '_blank', 'noopener,noreferrer');
   }
 
   let activeVideo = null;
-  let btn = null;
+  let wrap = null;
   let hideTimer = null;
 
-  function ensureButton() {
-    if (btn && document.body.contains(btn)) return btn;
+  const MENU_OPTIONS = [
+    { label: 'Movie / Video 4K', meta: '2160p MP4', mode: 'video', quality: '2160p' },
+    { label: 'Full HD Video', meta: '1080p MP4', mode: 'video', quality: '1080p' },
+    { label: 'HD Video', meta: '720p MP4', mode: 'video', quality: '720p' },
+    { label: 'Song / Audio MP3', meta: '320 kbps', mode: 'audio', quality: 'audio_320' },
+    { label: 'Cover Thumbnail', meta: 'Image', mode: 'image', quality: 'image_orig' },
+  ];
+
+  function ensureOverlay() {
+    if (wrap && document.body.contains(wrap)) return wrap;
     injectStyle();
-    btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = BTN_CLASS;
-    btn.style.opacity = '0';
-    btn.style.pointerEvents = 'none';
-    btn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v12"/><path d="m7 11 5 5 5-5"/><path d="M5 20h14"/></svg><span>Download Video</span>';
-    btn.addEventListener('mouseenter', () => {
-      if (hideTimer) clearTimeout(hideTimer);
-      btn.style.opacity = '1';
-      btn.style.pointerEvents = 'auto';
-    });
-    btn.addEventListener('mouseleave', scheduleHide);
-    btn.addEventListener('click', (e) => {
+    wrap = document.createElement('div');
+    wrap.className = WRAP_CLASS;
+    wrap.style.opacity = '0';
+    wrap.style.pointerEvents = 'none';
+
+    const bar = document.createElement('button');
+    bar.type = 'button';
+    bar.className = 'ai-dl-bar';
+    bar.innerHTML =
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v12"/><path d="m7 11 5 5 5-5"/><path d="M5 20h14"/></svg>' +
+      '<span>Ai-Downloader</span>' +
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="width:12px;height:12px;opacity:0.8"><path d="m6 9 6 6 6-6"/></svg>';
+
+    const menu = document.createElement('div');
+    menu.className = 'ai-dl-menu';
+
+    const heading = document.createElement('div');
+    heading.className = 'ai-dl-menu-title';
+    heading.textContent = 'Download from this video';
+    menu.appendChild(heading);
+
+    for (const opt of MENU_OPTIONS) {
+      const item = document.createElement('button');
+      item.type = 'button';
+      item.className = 'ai-dl-item';
+      const labelEl = document.createElement('span');
+      labelEl.textContent = opt.label;
+      const metaEl = document.createElement('span');
+      metaEl.className = 'meta';
+      metaEl.textContent = opt.meta;
+      item.appendChild(labelEl);
+      item.appendChild(metaEl);
+      item.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const url = activeVideo ? resolveTargetUrl(activeVideo) : location.href;
+        wrap.classList.remove('open');
+        openInAiDownloader(url, opt.mode, opt.quality);
+      });
+      menu.appendChild(item);
+    }
+
+    bar.addEventListener('click', (e) => {
       e.preventDefault();
       e.stopPropagation();
-      const targetUrl = activeVideo ? resolveTargetUrl(activeVideo) : location.href;
-      sendToVeloGrab(targetUrl);
+      if (hideTimer) clearTimeout(hideTimer);
+      wrap.classList.toggle('open');
     });
-    document.body.appendChild(btn);
-    return btn;
+
+    wrap.addEventListener('mouseenter', () => {
+      if (hideTimer) clearTimeout(hideTimer);
+      wrap.style.opacity = '1';
+      wrap.style.pointerEvents = 'auto';
+    });
+    wrap.addEventListener('mouseleave', () => {
+      if (wrap.classList.contains('open')) return;
+      scheduleHide();
+    });
+
+    document.addEventListener('click', (e) => {
+      if (wrap && !wrap.contains(e.target)) {
+        wrap.classList.remove('open');
+      }
+    });
+
+    wrap.appendChild(bar);
+    wrap.appendChild(menu);
+    document.body.appendChild(wrap);
+    return wrap;
   }
 
-  function positionButton(video) {
+  function positionOverlay(video) {
     const rect = video.getBoundingClientRect();
     if (rect.width < 180 || rect.height < 110 || rect.bottom < 0 || rect.top > window.innerHeight) {
       return false;
     }
-    const el = ensureButton();
+    const el = ensureOverlay();
     const top = Math.max(10, rect.top + 12);
     const right = Math.max(12, window.innerWidth - rect.right + 12);
     el.style.top = top + 'px';
@@ -125,20 +240,20 @@ function buildContentScript(appOrigin: string): string {
   function scheduleHide() {
     if (hideTimer) clearTimeout(hideTimer);
     hideTimer = setTimeout(() => {
-      if (btn) {
-        btn.style.opacity = '0';
-        btn.style.pointerEvents = 'none';
+      if (wrap && !wrap.classList.contains('open')) {
+        wrap.style.opacity = '0';
+        wrap.style.pointerEvents = 'none';
       }
-    }, 900);
+    }, 1100);
   }
 
   function attachVideoListeners(video) {
-    if (video.__vgAttached) return;
-    video.__vgAttached = true;
+    if (video.__aiDlAttached) return;
+    video.__aiDlAttached = true;
     const show = () => {
       activeVideo = video;
       if (hideTimer) clearTimeout(hideTimer);
-      positionButton(video);
+      positionOverlay(video);
     };
     video.addEventListener('mouseenter', show);
     video.addEventListener('mousemove', show, { passive: true });
@@ -151,19 +266,34 @@ function buildContentScript(appOrigin: string): string {
     for (const v of videos) attachVideoListeners(v);
   }
 
+  // Always auto-show over YouTube's main player once loaded
+  function checkYouTubePlayer() {
+    if (!/youtube\\.com|youtu\\.be/i.test(location.hostname)) return;
+    const player = document.querySelector('#movie_player video, ytd-player video');
+    if (player) {
+      activeVideo = player;
+      attachVideoListeners(player);
+      positionOverlay(player);
+    }
+  }
+
   scan();
-  const observer = new MutationObserver(scan);
+  setTimeout(checkYouTubePlayer, 1200);
+  const observer = new MutationObserver(() => {
+    scan();
+    checkYouTubePlayer();
+  });
   observer.observe(document.documentElement, { childList: true, subtree: true });
 
   window.addEventListener('scroll', () => {
-    if (activeVideo && btn && btn.style.opacity === '1') {
-      positionButton(activeVideo);
+    if (activeVideo && wrap && wrap.style.opacity === '1') {
+      positionOverlay(activeVideo);
     }
   }, { passive: true });
 
   window.addEventListener('resize', () => {
-    if (activeVideo && btn && btn.style.opacity === '1') {
-      positionButton(activeVideo);
+    if (activeVideo && wrap && wrap.style.opacity === '1') {
+      positionOverlay(activeVideo);
     }
   }, { passive: true });
 })();
@@ -173,11 +303,11 @@ function buildContentScript(appOrigin: string): string {
 export function buildUserscript(appOrigin: string): string {
   const safeOrigin = normalizeAppOrigin(appOrigin);
   return `// ==UserScript==
-// @name         VeloGrab — IDM Video & Media Grabber
+// @name         Ai-Downloader — IDM YouTube & Media Grabber
 // @namespace    ${safeOrigin}
-// @version      1.0.0
-// @description  Shows a floating Download button on top of playing videos across YouTube, Instagram, Facebook, Snapchat, TikTok, Reddit, X, LinkedIn, and any HTML5 video site.
-// @author       VeloGrab
+// @version      1.1.0
+// @description  Shows an IDM-style floating "Ai-Downloader" menu over YouTube, Instagram, Facebook, Snapchat, TikTok, Reddit, X, LinkedIn, and HTML5 videos to grab Songs (MP3) and Movies (4K/1080p/720p).
+// @author       Ai-Downloader
 // @match        *://*/*
 // @grant        none
 // @run-at       document-idle
@@ -193,16 +323,16 @@ export function buildExtensionZip(appOrigin: string): Buffer {
   const manifest = JSON.stringify(
     {
       manifest_version: 3,
-      name: 'VeloGrab — IDM Video Grabber',
-      version: '1.0.0',
+      name: 'Ai-Downloader — IDM YouTube Grabber',
+      version: '1.1.0',
       description:
-        'Floats a fast Download button over playing videos on YouTube, Instagram, Facebook, Snapchat, TikTok, Reddit, X, LinkedIn, and web pages, sending them directly to VeloGrab.',
+        'Shows an IDM-style floating Ai-Downloader button over YouTube, Instagram, Facebook, Snapchat, TikTok, Reddit, X, and LinkedIn videos to download Songs (MP3) and Movies (4K/1080p/720p).',
       permissions: ['contextMenus', 'activeTab', 'scripting'],
       background: {
         service_worker: 'background.js',
       },
       action: {
-        default_title: 'Send to VeloGrab',
+        default_title: 'Ai-Downloader',
         default_popup: 'popup.html',
       },
       content_scripts: [
@@ -221,20 +351,30 @@ export function buildExtensionZip(appOrigin: string): Buffer {
     2
   );
 
-  const backgroundJs = `const VELOGRAB_ORIGIN = ${JSON.stringify(safeOrigin)};
+  const backgroundJs = `const APP_ORIGIN = ${JSON.stringify(safeOrigin)};
 
 chrome.runtime.onInstalled.addListener(() => {
   chrome.contextMenus.create({
-    id: 'velograb-send',
-    title: 'Download with VeloGrab',
+    id: 'ai-downloader-video',
+    title: 'Download with Ai-Downloader (4K / MP4)',
     contexts: ['page', 'link', 'video', 'audio', 'image'],
+  });
+  chrome.contextMenus.create({
+    id: 'ai-downloader-audio',
+    title: 'Download Song / Audio (MP3 320k)',
+    contexts: ['page', 'link', 'video', 'audio'],
   });
 });
 
 chrome.contextMenus.onClicked.addListener((info, tab) => {
   const raw = info.srcUrl || info.linkUrl || info.pageUrl || (tab && tab.url) || '';
   if (!/^https?:\\/\\//i.test(raw)) return;
-  const target = VELOGRAB_ORIGIN + '/?url=' + encodeURIComponent(raw) + '&auto=1';
+  const isAudio = info.menuItemId === 'ai-downloader-audio';
+  const target =
+    APP_ORIGIN +
+    '/?url=' + encodeURIComponent(raw) +
+    '&mode=' + (isAudio ? 'audio&quality=audio_320' : 'video&quality=2160p') +
+    '&auto=1';
   chrome.tabs.create({ url: target });
 });
 `;
@@ -246,13 +386,13 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
   <style>
     body {
       margin: 0;
-      width: 260px;
+      width: 272px;
       padding: 16px;
       background: #0b0f17;
       color: #f8fafc;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     }
-    h1 { font-size: 15px; margin: 0 0 6px; }
+    h1 { font-size: 15px; margin: 0 0 4px; }
     p { font-size: 12px; color: #94a3b8; margin: 0 0 12px; line-height: 1.4; }
     .url {
       font-family: ui-monospace, monospace;
@@ -263,59 +403,76 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
       border-radius: 6px;
       padding: 8px;
       word-break: break-all;
-      max-height: 54px;
+      max-height: 50px;
       overflow: hidden;
       margin-bottom: 12px;
     }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
     button {
-      width: 100%;
       border: 0;
       border-radius: 8px;
-      padding: 10px 12px;
-      background: #2563eb;
-      color: #fff;
-      font-size: 13px;
+      padding: 9px 10px;
+      font-size: 12px;
       font-weight: 600;
       cursor: pointer;
     }
-    button:hover { background: #1d4ed8; }
+    button.primary { background: #2563eb; color: #fff; grid-column: span 2; }
+    button.primary:hover { background: #1d4ed8; }
+    button.secondary { background: #1e293b; color: #f1f5f9; border: 1px solid #334155; }
+    button.secondary:hover { background: #334155; }
   </style>
 </head>
 <body>
-  <h1>VeloGrab Grabber</h1>
-  <p>Send the active page or playing video directly to your download queue.</p>
+  <h1>Ai-Downloader</h1>
+  <p>Grab the playing song, movie, or image from this tab.</p>
   <div id="urlBox" class="url">Detecting current tab…</div>
-  <button id="sendBtn" type="button">Download with VeloGrab</button>
+  <div class="grid">
+    <button id="btn4k" class="primary" type="button">Movie / Video (4K / 1080p)</button>
+    <button id="btnMp3" class="secondary" type="button">Song (MP3)</button>
+    <button id="btnImg" class="secondary" type="button">Thumbnail</button>
+  </div>
   <script src="popup.js"></script>
 </body>
 </html>
 `;
 
-  const popupJs = `const VELOGRAB_ORIGIN = ${JSON.stringify(safeOrigin)};
+  const popupJs = `const APP_ORIGIN = ${JSON.stringify(safeOrigin)};
 const urlBox = document.getElementById('urlBox');
-const sendBtn = document.getElementById('sendBtn');
+const btn4k = document.getElementById('btn4k');
+const btnMp3 = document.getElementById('btnMp3');
+const btnImg = document.getElementById('btnImg');
 let currentUrl = '';
+
+function send(mode, quality) {
+  if (!/^https?:\\/\\//i.test(currentUrl)) return;
+  const target =
+    APP_ORIGIN +
+    '/?url=' + encodeURIComponent(currentUrl) +
+    '&mode=' + encodeURIComponent(mode) +
+    '&quality=' + encodeURIComponent(quality) +
+    '&auto=1';
+  chrome.tabs.create({ url: target });
+}
 
 chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
   const tab = tabs && tabs[0];
   currentUrl = (tab && tab.url) || '';
-  urlBox.textContent = /^https?:\\/\\//i.test(currentUrl)
-    ? currentUrl
-    : 'Open a video or media webpage first.';
-  sendBtn.disabled = !/^https?:\\/\\//i.test(currentUrl);
+  const valid = /^https?:\\/\\//i.test(currentUrl);
+  urlBox.textContent = valid ? currentUrl : 'Open a YouTube, video, or song webpage first.';
+  btn4k.disabled = !valid;
+  btnMp3.disabled = !valid;
+  btnImg.disabled = !valid;
 });
 
-sendBtn.addEventListener('click', () => {
-  if (!/^https?:\\/\\//i.test(currentUrl)) return;
-  const target = VELOGRAB_ORIGIN + '/?url=' + encodeURIComponent(currentUrl) + '&auto=1';
-  chrome.tabs.create({ url: target });
-});
+btn4k.addEventListener('click', () => send('video', '2160p'));
+btnMp3.addEventListener('click', () => send('audio', 'audio_320'));
+btnImg.addEventListener('click', () => send('image', 'image_orig'));
 `;
 
-  const readme = `VeloGrab Browser Extension (Chrome / Edge / Brave / Opera)
-=========================================================
+  const readme = `Ai-Downloader Browser Extension (Chrome / Edge / Brave / Opera)
+===============================================================
 
-Configured VeloGrab URL: ${safeOrigin}
+Configured Ai-Downloader URL: ${safeOrigin}
 
 Install in 3 easy steps:
 1. Extract this ZIP folder anywhere on your computer.
@@ -325,25 +482,29 @@ Install in 3 easy steps:
    - Brave:  brave://extensions
 3. Turn ON "Developer mode" (top right), click "Load unpacked", and select this folder.
 
-Now whenever you play a video on YouTube, Instagram, Facebook, Snapchat,
-TikTok, Reddit, X / Twitter, LinkedIn, or any website, hover over the video
-to see the floating "Download Video" button — or right-click any media/link
-and choose "Download with VeloGrab".
+Whenever you play a song or movie on YouTube, Instagram, Facebook, Snapchat,
+TikTok, Reddit, X / Twitter, LinkedIn, or any website, the floating
+"Ai-Downloader" menu appears over the video so you can download:
+- Movie / Video 4K (2160p MP4)
+- Full HD Video (1080p MP4)
+- HD Video (720p MP4)
+- Song / Audio (MP3 320 kbps)
+- Cover Thumbnail (Image)
 `;
 
   const entries: ZipEntry[] = [
-    { name: 'velograb-extension/manifest.json', content: manifest },
-    { name: 'velograb-extension/background.js', content: backgroundJs },
-    { name: 'velograb-extension/content.js', content: buildContentScript(safeOrigin) },
-    { name: 'velograb-extension/popup.html', content: popupHtml },
-    { name: 'velograb-extension/popup.js', content: popupJs },
-    { name: 'velograb-extension/README.txt', content: readme },
+    { name: 'ai-downloader-extension/manifest.json', content: manifest },
+    { name: 'ai-downloader-extension/background.js', content: backgroundJs },
+    { name: 'ai-downloader-extension/content.js', content: buildContentScript(safeOrigin) },
+    { name: 'ai-downloader-extension/popup.html', content: popupHtml },
+    { name: 'ai-downloader-extension/popup.js', content: popupJs },
+    { name: 'ai-downloader-extension/README.txt', content: readme },
   ];
 
   const iconPath = path.resolve(process.cwd(), 'public', 'pwa-192x192.png');
   if (fs.existsSync(iconPath)) {
     entries.push({
-      name: 'velograb-extension/icon-192.png',
+      name: 'ai-downloader-extension/icon-192.png',
       content: fs.readFileSync(iconPath),
     });
   }

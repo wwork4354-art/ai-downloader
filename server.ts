@@ -1061,22 +1061,28 @@ async function startServer() {
     return normalizeAppOrigin(`${protoHeader}://${hostHeader}`);
   };
 
-  app.get('/api/integration/extension.zip', (req, res) => {
+  const sendExtensionZip = (req: Request, res: Response) => {
     const origin = resolveRequestOrigin(req);
     const zipBuffer = buildExtensionZip(origin);
     res.setHeader('Content-Type', 'application/zip');
-    res.setHeader('Content-Disposition', 'attachment; filename="velograb-extension.zip"');
+    res.setHeader('Content-Disposition', 'attachment; filename="ai-downloader-extension.zip"');
     res.setHeader('Content-Length', String(zipBuffer.length));
     res.send(zipBuffer);
-  });
+  };
 
-  app.get('/api/integration/velograb.user.js', (req, res) => {
+  const sendUserscript = (req: Request, res: Response) => {
     const origin = resolveRequestOrigin(req);
     const script = buildUserscript(origin);
     res.setHeader('Content-Type', 'text/javascript; charset=utf-8');
-    res.setHeader('Content-Disposition', 'attachment; filename="velograb.user.js"');
+    res.setHeader('Content-Disposition', 'attachment; filename="ai-downloader.user.js"');
     res.send(script);
-  });
+  };
+
+  app.get('/api/integration/ai-downloader-extension.zip', sendExtensionZip);
+  app.get('/api/integration/extension.zip', sendExtensionZip);
+
+  app.get('/api/integration/ai-downloader.user.js', sendUserscript);
+  app.get('/api/integration/velograb.user.js', sendUserscript);
 
   // Return JSON 404 for unknown API routes
   app.use('/api', (_req, res) => {
@@ -1098,7 +1104,7 @@ async function startServer() {
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`VeloGrab server running on http://localhost:${PORT}`);
+    console.log(`Ai-Downloader server running on http://localhost:${PORT}`);
   });
 }
 

@@ -1,8 +1,8 @@
 {
   "id": "/",
-  "name": "VeloGrab Download Manager",
-  "short_name": "VeloGrab",
-  "description": "High-speed multi-connection video, audio, and image download manager for PC and mobile.",
+  "name": "Ai-Downloader",
+  "short_name": "Ai-Download",
+  "description": "High-speed multi-connection video, song, audio, and image download manager for PC and mobile.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

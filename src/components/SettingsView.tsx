@@ -234,7 +234,7 @@ export function SettingsView({
 
         <div className="space-y-2">
           <p className="text-xs font-medium text-slate-600 dark:text-slate-400">
-            Running VeloGrab on your own computer? Install yt-dlp to enable full 4K/HD extraction across YouTube, Instagram, Facebook, Snapchat, TikTok, Reddit, X, and LinkedIn:
+            Running Ai-Downloader on your own computer? Install yt-dlp to enable full 4K/HD extraction across YouTube, Instagram, Facebook, Snapchat, TikTok, Reddit, X, and LinkedIn:
           </p>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
             {installCmds.map((item) => (

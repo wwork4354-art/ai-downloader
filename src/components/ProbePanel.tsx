@@ -18,6 +18,8 @@ interface ProbePanelProps {
   probe: ProbeResult;
   defaultConnections: number;
   ytdlpAvailable: boolean;
+  initialCategory?: MediaCategory | null;
+  initialQuality?: string | null;
   onClose: () => void;
   onStartDownload: (payload: {
     url: string;
@@ -41,11 +43,15 @@ export function ProbePanel({
   probe,
   defaultConnections,
   ytdlpAvailable,
+  initialCategory,
+  initialQuality,
   onClose,
   onStartDownload,
 }: ProbePanelProps) {
-  const [selectedCategory, setSelectedCategory] = useState<MediaCategory>(probe.category);
-  const [selectedFormatId, setSelectedFormatId] = useState<string>('');
+  const [selectedCategory, setSelectedCategory] = useState<MediaCategory>(
+    initialCategory || probe.category
+  );
+  const [selectedFormatId, setSelectedFormatId] = useState<string>(initialQuality || '');
   const [connections, setConnections] = useState<number>(defaultConnections);
   const [filename, setFilename] = useState<string>(probe.title);
   const [submitting, setSubmitting] = useState(false);
@@ -55,18 +61,21 @@ export function ProbePanel({
   const filteredFormats = probe.formats.filter((f) => f.category === selectedCategory);
 
   useEffect(() => {
-    setSelectedCategory(probe.category);
+    setSelectedCategory(initialCategory || probe.category);
+    setSelectedFormatId(initialQuality || '');
     setFilename(probe.title);
     setImgBroken(false);
-  }, [probe]);
+  }, [probe, initialCategory, initialQuality]);
 
   useEffect(() => {
     if (!filteredFormats.some((f) => f.id === selectedFormatId)) {
       const preferred =
-        filteredFormats.find((f) => f.directMatch) || filteredFormats[0];
+        (initialQuality && filteredFormats.find((f) => f.id === initialQuality)) ||
+        filteredFormats.find((f) => f.directMatch) ||
+        filteredFormats[0];
       if (preferred) setSelectedFormatId(preferred.id);
     }
-  }, [selectedCategory, filteredFormats, selectedFormatId]);
+  }, [selectedCategory, filteredFormats, selectedFormatId, initialQuality]);
 
   const activeFormat: FormatOption | undefined =
     filteredFormats.find((f) => f.id === selectedFormatId) || filteredFormats[0];

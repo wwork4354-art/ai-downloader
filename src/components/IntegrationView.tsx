@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import {
   Bookmark,
   Check,
+  ChevronDown,
   Copy,
   Download,
   ExternalLink,
@@ -17,14 +18,15 @@ export function IntegrationView() {
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [showIOSGuide, setShowIOSGuide] = useState(false);
+  const [previewMenuOpen, setPreviewMenuOpen] = useState(true);
 
   const origin = useMemo(() => {
     if (typeof window === 'undefined') return 'http://localhost:3000';
     return window.location.origin;
   }, []);
 
-  const extensionDownloadUrl = `/api/integration/extension.zip?origin=${encodeURIComponent(origin)}`;
-  const userscriptDownloadUrl = `/api/integration/velograb.user.js?origin=${encodeURIComponent(origin)}`;
+  const extensionDownloadUrl = `/api/integration/ai-downloader-extension.zip?origin=${encodeURIComponent(origin)}`;
+  const userscriptDownloadUrl = `/api/integration/ai-downloader.user.js?origin=${encodeURIComponent(origin)}`;
 
   const bookmarkletCode = useMemo(() => {
     const safeOrigin = JSON.stringify(origin);
@@ -45,35 +47,65 @@ export function IntegrationView() {
     <div className="space-y-6 animate-subtle-rise max-w-5xl">
       <div>
         <h2 className="font-display text-xl font-semibold text-slate-900 dark:text-slate-100">
-          Browser & Mobile Grabber
+          Connect Ai-Downloader Like IDM
         </h2>
         <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-          Get the floating IDM-style <strong className="font-medium text-slate-700 dark:text-slate-200">Download Video</strong> button directly on top of playing videos across YouTube, Instagram, Facebook, Snapchat, TikTok, Reddit, X, and LinkedIn on both PC and mobile.
+          Show the floating <strong className="font-medium text-slate-700 dark:text-slate-200">Ai-Downloader</strong> bar on top of playing YouTube songs, movies, and videos across Instagram, Facebook, Snapchat, TikTok, Reddit, X, and LinkedIn on PC and mobile.
         </p>
       </div>
 
-      {/* Live Visual Preview of Floating Button on a Video Player */}
+      {/* Interactive Live Preview of the Floating YouTube Bar */}
       <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] overflow-hidden">
-        <div className="relative h-44 sm:h-52 bg-gradient-to-br from-slate-900 via-slate-800 to-[#0B0F17] flex items-center justify-center">
-          <div className="flex flex-col items-center gap-2 text-slate-400">
+        <div className="relative h-64 sm:h-72 bg-gradient-to-br from-slate-900 via-slate-800 to-[#0B0F17] flex items-center justify-center">
+          <div className="flex flex-col items-center gap-2 text-slate-400 pr-24 sm:pr-0">
             <span className="flex h-12 w-12 items-center justify-center rounded-full bg-white/10 text-white">
               <Play className="h-5 w-5 ml-0.5" />
             </span>
-            <span className="text-xs text-slate-300">
-              Hover or play any video on YouTube or social sites
+            <span className="text-xs text-slate-300 text-center px-4">
+              Click the floating button to preview how it works on YouTube
             </span>
           </div>
 
-          {/* Exact preview of the floating overlay button injected by the extension */}
-          <div className="absolute top-3 right-3 inline-flex items-center gap-1.5 rounded-lg border border-blue-400/60 bg-[#0B0F17]/95 px-3 py-2 text-xs font-semibold text-white shadow-lg">
-            <Download className="h-3.5 w-3.5 text-blue-400" />
-            <span>Download Video</span>
+          {/* Interactive preview of the floating overlay injected by extension/userscript */}
+          <div className="absolute top-3 right-3 flex flex-col items-end">
+            <button
+              type="button"
+              onClick={() => setPreviewMenuOpen((prev) => !prev)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-blue-400/70 bg-[#0B0F17]/95 px-3 py-2 text-xs font-semibold text-white shadow-lg hover:bg-blue-600 transition-colors"
+            >
+              <Download className="h-3.5 w-3.5 text-blue-400" />
+              <span>Ai-Downloader</span>
+              <ChevronDown className="h-3.5 w-3.5 opacity-80" />
+            </button>
+
+            {previewMenuOpen && (
+              <div className="mt-1.5 w-56 rounded-xl border border-slate-700/90 bg-slate-900/95 p-1.5 shadow-2xl backdrop-blur-md">
+                <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                  Download from this video
+                </div>
+                {[
+                  { label: 'Movie / Video 4K', meta: '2160p MP4' },
+                  { label: 'Full HD Video', meta: '1080p MP4' },
+                  { label: 'HD Video', meta: '720p MP4' },
+                  { label: 'Song / Audio MP3', meta: '320 kbps' },
+                  { label: 'Cover Thumbnail', meta: 'Image' },
+                ].map((opt) => (
+                  <div
+                    key={opt.label}
+                    className="flex items-center justify-between rounded-md px-2.5 py-1.5 text-xs text-slate-100 hover:bg-blue-600/80 transition-colors cursor-default"
+                  >
+                    <span className="font-medium">{opt.label}</span>
+                    <span className="font-mono text-[10px] text-blue-300">{opt.meta}</span>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
           <div className="absolute bottom-3 left-4 right-4 flex items-center gap-3 text-[11px] font-mono text-slate-300/90">
-            <span>0:42</span>
+            <span>1:24</span>
             <div className="h-1 flex-1 rounded-full bg-white/20 overflow-hidden">
-              <div className="h-full w-1/3 rounded-full bg-red-500" />
+              <div className="h-full w-2/5 rounded-full bg-red-500" />
             </div>
             <span>4K</span>
           </div>
@@ -81,46 +113,44 @@ export function IntegrationView() {
         <div className="px-5 py-3 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
           <span className="inline-flex items-center gap-1.5 text-slate-700 dark:text-slate-200 font-medium">
             <Zap className="h-3.5 w-3.5 text-blue-500" />
-            One tap sends the video straight to VeloGrab with auto-fetch enabled
+            Clicking any option auto-opens Ai-Downloader with that exact Song or Movie quality selected
           </span>
           <span aria-hidden="true">·</span>
           <span>Target: <span className="font-mono">{origin}</span></span>
         </div>
       </section>
 
-      {/* Primary Option 1: Chrome / Edge / Brave / Opera Extension */}
+      {/* Integration Options Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
         <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] p-5 flex flex-col gap-4">
-          <div className="flex items-start justify-between gap-3">
-            <div className="flex items-start gap-3">
-              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-blue-600/12 text-blue-600 dark:text-blue-400">
-                <Globe className="h-4.5 w-4.5" />
-              </span>
-              <div>
-                <h3 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
-                  PC Browser Extension
-                </h3>
-                <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                  Chrome · Edge · Brave · Opera · Manifest V3
-                </p>
-              </div>
+          <div className="flex items-start gap-3">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-blue-600/12 text-blue-600 dark:text-blue-400">
+              <Globe className="h-4.5 w-4.5" />
+            </span>
+            <div>
+              <h3 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
+                PC Browser Extension
+              </h3>
+              <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                Chrome · Edge · Brave · Opera · Manifest V3
+              </p>
             </div>
           </div>
 
           <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-            Floats the <strong>Download Video</strong> button on top of playing videos, adds a right-click <strong>Download with VeloGrab</strong> menu, and gives you a toolbar button for any page.
+            Adds the floating <strong>Ai-Downloader</strong> button right on top of YouTube songs &amp; movies (plus right-click <strong>Download with Ai-Downloader</strong> and <strong>Song / Audio MP3</strong> menu items).
           </p>
 
           <ol className="space-y-1.5 text-xs text-slate-600 dark:text-slate-400 list-decimal list-inside">
-            <li>Download and unzip <span className="font-mono text-slate-800 dark:text-slate-200">velograb-extension.zip</span>.</li>
+            <li>Download and unzip <span className="font-mono text-slate-800 dark:text-slate-200">ai-downloader-extension.zip</span>.</li>
             <li>Open <span className="font-mono text-slate-800 dark:text-slate-200">chrome://extensions</span> (or <span className="font-mono text-slate-800 dark:text-slate-200">edge://extensions</span>).</li>
-            <li>Enable <strong>Developer mode</strong>, click <strong>Load unpacked</strong>, and pick the folder.</li>
+            <li>Enable <strong>Developer mode</strong>, click <strong>Load unpacked</strong>, and select the unzipped folder.</li>
           </ol>
 
           <div className="mt-auto pt-2 flex flex-wrap items-center gap-2">
             <a
               href={extensionDownloadUrl}
-              download="velograb-extension.zip"
+              download="ai-downloader-extension.zip"
               className="inline-flex items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-blue-700 transition-colors whitespace-nowrap"
             >
               <Download className="h-4 w-4" />
@@ -137,7 +167,6 @@ export function IntegrationView() {
           </div>
         </section>
 
-        {/* Option 2: Userscript (PC & Mobile Kiwi / Firefox / iOS Safari) */}
         <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] p-5 flex flex-col gap-4">
           <div className="flex items-start gap-3">
             <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-emerald-600/12 text-emerald-600 dark:text-emerald-400">
@@ -154,19 +183,19 @@ export function IntegrationView() {
           </div>
 
           <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-            Works on Firefox, Safari, Chrome, and mobile browsers that support userscripts. Automatically attaches the floating button to YouTube Shorts, Reels, TikTok, Reddit, and HTML5 video players.
+            Works on Firefox, Safari, Chrome, and mobile browsers supporting userscripts. Automatically attaches the <strong>Ai-Downloader</strong> Song &amp; Movie menu over YouTube and HTML5 videos.
           </p>
 
           <ol className="space-y-1.5 text-xs text-slate-600 dark:text-slate-400 list-decimal list-inside">
             <li>Install Tampermonkey (PC) or Kiwi Browser / Userscripts (Mobile).</li>
-            <li>Download or open <span className="font-mono text-slate-800 dark:text-slate-200">velograb.user.js</span>.</li>
-            <li>Confirm installation once — the button appears automatically on videos.</li>
+            <li>Download or open <span className="font-mono text-slate-800 dark:text-slate-200">ai-downloader.user.js</span>.</li>
+            <li>Confirm installation once — the menu appears automatically on videos.</li>
           </ol>
 
           <div className="mt-auto pt-2 flex flex-wrap items-center gap-2">
             <a
               href={userscriptDownloadUrl}
-              download="velograb.user.js"
+              download="ai-downloader.user.js"
               className="inline-flex items-center justify-center gap-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0E131D] px-4 py-2.5 text-sm font-medium text-slate-900 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap"
             >
               <Download className="h-4 w-4" />
@@ -175,7 +204,6 @@ export function IntegrationView() {
           </div>
         </section>
 
-        {/* Option 3: Mobile App Install & Share Sheet */}
         <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] p-5 flex flex-col gap-4">
           <div className="flex items-start gap-3">
             <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-amber-500/12 text-amber-600 dark:text-amber-400">
@@ -183,7 +211,7 @@ export function IntegrationView() {
             </span>
             <div>
               <h3 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
-                Mobile & Desktop App
+                Mobile &amp; Desktop App
               </h3>
               <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
                 Android Share Sheet · iPhone Home Screen · Windows / Mac
@@ -192,12 +220,12 @@ export function IntegrationView() {
           </div>
 
           <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-            Install VeloGrab as an app on your phone or computer. On Android, tap <strong>Share → VeloGrab</strong> directly from the YouTube, Instagram, Facebook, or TikTok app to auto-load the video.
+            Install <strong>Ai-Downloader</strong> as an app on your phone or PC. On Android, tap <strong>Share → Ai-Downloader</strong> directly from the YouTube, Instagram, Facebook, or TikTok app to auto-load the song or movie.
           </p>
 
           <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
             <Share2 className="h-3.5 w-3.5 shrink-0 text-blue-500" />
-            <span>Incoming shared links automatically open &amp; probe inside VeloGrab.</span>
+            <span>Incoming shared links automatically open &amp; probe inside Ai-Downloader.</span>
           </div>
 
           <div className="mt-auto pt-2 flex flex-wrap items-center gap-2">
@@ -213,7 +241,7 @@ export function IntegrationView() {
                 className="inline-flex items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-blue-700 transition-colors whitespace-nowrap"
               >
                 <Download className="h-4 w-4" />
-                <span>Install VeloGrab App</span>
+                <span>Install Ai-Downloader</span>
               </button>
             ) : isIOS ? (
               <button
@@ -235,12 +263,11 @@ export function IntegrationView() {
             <div className="rounded-lg border border-blue-500/30 bg-blue-500/8 px-3.5 py-2.5 text-xs text-slate-700 dark:text-slate-200 leading-relaxed">
               1. Tap the <strong>Share</strong> icon in Safari toolbar.<br />
               2. Scroll down and tap <strong>Add to Home Screen</strong>.<br />
-              3. Launch VeloGrab from your home screen anytime.
+              3. Launch Ai-Downloader from your home screen anytime.
             </div>
           )}
         </section>
 
-        {/* Option 4: 1-Click Bookmarklet */}
         <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] p-5 flex flex-col gap-4">
           <div className="flex items-start gap-3">
             <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-slate-500/12 text-slate-700 dark:text-slate-300">
@@ -257,7 +284,7 @@ export function IntegrationView() {
           </div>
 
           <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-            Drag this button to your browser&apos;s bookmarks bar (or copy the snippet on mobile). Whenever you&apos;re watching a video, click the bookmark to send it immediately to VeloGrab.
+            Drag this button to your bookmarks bar (or copy the snippet on mobile). Whenever a YouTube song or movie plays, click it to send the link straight to Ai-Downloader.
           </p>
 
           <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0B0F17] p-2.5 font-mono text-[11px] text-slate-600 dark:text-slate-400 truncate">
@@ -276,7 +303,7 @@ export function IntegrationView() {
               title="Drag to bookmarks bar or click to copy"
             >
               <Bookmark className="h-4 w-4" />
-              <span>Grab with VeloGrab</span>
+              <span>Ai-Downloader Grab</span>
             </a>
             <button
               type="button"

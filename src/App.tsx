@@ -67,6 +67,8 @@ export default function App() {
   const [probing, setProbing] = useState(false);
   const [probeError, setProbeError] = useState<string | null>(null);
   const [probeResult, setProbeResult] = useState<ProbeResult | null>(null);
+  const [preferredCategory, setPreferredCategory] = useState<MediaCategory | null>(null);
+  const [preferredQuality, setPreferredQuality] = useState<string | null>(null);
 
   const [inspectedJobId, setInspectedJobId] = useState<string | null>(null);
   const [batchModalOpen, setBatchModalOpen] = useState(false);
@@ -202,11 +204,19 @@ export default function App() {
     const params = new URLSearchParams(window.location.search);
     const paramUrl = params.get('url') || '';
     const paramText = params.get('text') || '';
+    const paramMode = params.get('mode');
+    const paramQuality = params.get('quality');
     const extractedFromText = paramText.match(/https?:\/\/[^\s]+/i)?.[0] || '';
     const incoming = (paramUrl || extractedFromText).trim();
     if (!incoming || !/^https?:\/\//i.test(incoming)) return;
 
     autoProbedRef.current = true;
+    if (paramMode === 'video' || paramMode === 'audio' || paramMode === 'image') {
+      setPreferredCategory(paramMode);
+    }
+    if (paramQuality) {
+      setPreferredQuality(paramQuality);
+    }
     setUrlInput(incoming);
     setActiveView('downloads');
     // Clean URL bar so refreshing does not re-trigger the probe
@@ -554,7 +564,7 @@ export default function App() {
                       className="inline-flex items-center gap-1 font-medium text-slate-700 dark:text-slate-200 hover:text-blue-600 dark:hover:text-blue-400 transition-colors whitespace-nowrap"
                     >
                       <Puzzle className="h-3.5 w-3.5" />
-                      <span>Floating Video Button</span>
+                      <span>Ai-Downloader Button</span>
                     </button>
                   </div>
                 </div>
@@ -566,7 +576,13 @@ export default function App() {
                   probe={probeResult}
                   defaultConnections={settings.maxConnections}
                   ytdlpAvailable={Boolean(capabilities?.ytdlpAvailable)}
-                  onClose={() => setProbeResult(null)}
+                  initialCategory={preferredCategory}
+                  initialQuality={preferredQuality}
+                  onClose={() => {
+                    setProbeResult(null);
+                    setPreferredCategory(null);
+                    setPreferredQuality(null);
+                  }}
                   onStartDownload={handleStartDownload}
                 />
               )}

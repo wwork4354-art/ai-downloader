@@ -92,7 +92,7 @@ export function Sidebar({
             <ArrowDown className="h-4 w-4 stroke-[2.5]" />
           </span>
           <span className="font-display text-lg font-bold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap">
-            VeloGrab
+            Ai-Downloader
           </span>
         </button>
         <button
