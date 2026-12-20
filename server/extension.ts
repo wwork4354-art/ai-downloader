@@ -317,8 +317,7 @@ ${buildContentScript(safeOrigin)}
 `;
 }
 
-export function buildExtensionZip(appOrigin: string): Buffer {
-  const safeOrigin = normalizeAppOrigin(appOrigin);
+function buildExtensionEntries(safeOrigin: string): ZipEntry[] {
 
   const manifest = JSON.stringify(
     {
@@ -493,21 +492,146 @@ TikTok, Reddit, X / Twitter, LinkedIn, or any website, the floating
 `;
 
   const entries: ZipEntry[] = [
-    { name: 'ai-downloader-extension/manifest.json', content: manifest },
-    { name: 'ai-downloader-extension/background.js', content: backgroundJs },
-    { name: 'ai-downloader-extension/content.js', content: buildContentScript(safeOrigin) },
-    { name: 'ai-downloader-extension/popup.html', content: popupHtml },
-    { name: 'ai-downloader-extension/popup.js', content: popupJs },
-    { name: 'ai-downloader-extension/README.txt', content: readme },
+    { name: 'manifest.json', content: manifest },
+    { name: 'background.js', content: backgroundJs },
+    { name: 'content.js', content: buildContentScript(safeOrigin) },
+    { name: 'popup.html', content: popupHtml },
+    { name: 'popup.js', content: popupJs },
+    { name: 'README.txt', content: readme },
   ];
 
   const iconPath = path.resolve(process.cwd(), 'public', 'pwa-192x192.png');
   if (fs.existsSync(iconPath)) {
     entries.push({
-      name: 'ai-downloader-extension/icon-192.png',
+      name: 'icon-192.png',
       content: fs.readFileSync(iconPath),
     });
   }
+
+  return entries;
+}
+
+export function buildExtensionZip(appOrigin: string): Buffer {
+  const safeOrigin = normalizeAppOrigin(appOrigin);
+  const rawEntries = buildExtensionEntries(safeOrigin);
+  return buildZipBuffer(
+    rawEntries.map((e) => ({ name: `ai-downloader-extension/${e.name}`, content: e.content }))
+  );
+}
+
+export function buildPcSetupZip(appOrigin: string): Buffer {
+  const safeOrigin = normalizeAppOrigin(appOrigin);
+  // Strict origin string (protocol + host + optional port) safe for shell/bat shortcuts
+  const safeUrl = new URL(safeOrigin).origin;
+  const rawEntries = buildExtensionEntries(safeUrl);
+
+  const installWindowsBat = `@echo off
+setlocal
+title Ai-Downloader PC Setup
+echo ============================================
+echo   Ai-Downloader PC Setup (Windows)
+echo ============================================
+echo.
+echo [1/3] Checking winget for yt-dlp and ffmpeg...
+where winget >nul 2>nul
+if %errorlevel%==0 (
+  echo Installing yt-dlp ^(4K/1080p/MP3 social extractor^)...
+  winget install -e --id yt-dlp.yt-dlp --accept-source-agreements --accept-package-agreements
+  echo Installing FFmpeg ^(media merger and converter^)...
+  winget install -e --id Gyan.FFmpeg --accept-source-agreements --accept-package-agreements
+) else (
+  echo winget not found. You can install yt-dlp manually with: pip install -U yt-dlp
+)
+echo.
+echo [2/3] Creating Ai-Downloader Desktop shortcut...
+set "DESKTOP=%USERPROFILE%\\Desktop"
+set "URL_FILE=%DESKTOP%\\Ai-Downloader.url"
+> "%URL_FILE%" echo [InternetShortcut]
+>> "%URL_FILE%" echo URL=${safeUrl}
+echo Created: %URL_FILE%
+echo.
+echo [3/3] Opening Ai-Downloader in standalone app window...
+where msedge >nul 2>nul
+if %errorlevel%==0 (
+  start "" msedge --app=${safeUrl}
+) else (
+  start "" "${safeUrl}"
+)
+echo.
+echo Done! Next, load the "extension" folder inside chrome://extensions
+echo ^(Developer mode ON -^> Load unpacked^) to show the floating Ai-Downloader
+echo button over YouTube, Instagram, Facebook, TikTok, Reddit, X, and LinkedIn!
+pause
+`;
+
+  const installMacLinuxSh = `#!/usr/bin/env bash
+set -euo pipefail
+
+APP_URL="${safeUrl}"
+
+echo "============================================"
+echo "  Ai-Downloader PC Setup (macOS / Linux)"
+echo "============================================"
+
+if [[ "\$(uname -s)" == "Darwin" ]]; then
+  if command -v brew >/dev/null 2>&1; then
+    echo "Installing yt-dlp and ffmpeg via Homebrew..."
+    brew install yt-dlp ffmpeg || true
+  else
+    echo "Install Homebrew from https://brew.sh or run: pip3 install -U yt-dlp"
+  fi
+elif command -v apt-get >/dev/null 2>&1; then
+  echo "Installing ffmpeg and yt-dlp..."
+  sudo apt-get update -y && sudo apt-get install -y ffmpeg python3-pip || true
+  python3 -m pip install --user -U yt-dlp || true
+else
+  echo "Install yt-dlp with: pip3 install -U yt-dlp"
+fi
+
+if command -v open >/dev/null 2>&1; then
+  open "$APP_URL"
+elif command -v xdg-open >/dev/null 2>&1; then
+  xdg-open "$APP_URL" >/dev/null 2>&1 &
+fi
+
+echo "Setup complete! Open chrome://extensions (Developer mode ON -> Load unpacked)"
+echo "and select the 'extension' folder to enable the floating YouTube download bar."
+`;
+
+  const shortcutUrl = `[InternetShortcut]\r\nURL=${safeUrl}\r\n`;
+
+  const setupReadme = `Ai-Downloader — Complete PC Installer Bundle
+==============================================
+
+Configured App URL: ${safeUrl}
+
+What is inside this folder:
+1. Install-Windows.bat    -> Double-click on Windows to install yt-dlp + FFmpeg,
+                             create a Desktop shortcut, and launch Ai-Downloader.
+2. Install-Mac-Linux.sh   -> Run "bash Install-Mac-Linux.sh" on macOS or Linux
+                             to install yt-dlp + FFmpeg and open Ai-Downloader.
+3. Open-Ai-Downloader.url -> Direct 1-click shortcut to open Ai-Downloader.
+4. extension/             -> Chrome / Edge / Brave / Opera extension that puts
+                             the floating "Ai-Downloader" Song & Movie button
+                             directly on top of YouTube and social videos!
+
+How to enable the floating button over YouTube videos:
+1. Open chrome://extensions (or edge://extensions / brave://extensions).
+2. Turn ON "Developer mode" (top right).
+3. Click "Load unpacked" and choose the "extension" folder inside this ZIP.
+
+Supported Platforms:
+YouTube · Instagram · Facebook · Snapchat · TikTok · Reddit · X / Twitter · LinkedIn
+plus any direct MP4, MKV, WebM, MP3, M4A, WAV, JPG, PNG, or WebP link.
+`;
+
+  const entries: ZipEntry[] = [
+    { name: 'Ai-Downloader-PC/Install-Windows.bat', content: installWindowsBat },
+    { name: 'Ai-Downloader-PC/Install-Mac-Linux.sh', content: installMacLinuxSh },
+    { name: 'Ai-Downloader-PC/Open-Ai-Downloader.url', content: shortcutUrl },
+    { name: 'Ai-Downloader-PC/README.txt', content: setupReadme },
+    ...rawEntries.map((e) => ({ name: `Ai-Downloader-PC/extension/${e.name}`, content: e.content })),
+  ];
 
   return buildZipBuffer(entries);
 }

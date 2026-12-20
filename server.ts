@@ -30,6 +30,7 @@ import {
 } from './server/security.ts';
 import {
   buildExtensionZip,
+  buildPcSetupZip,
   buildUserscript,
   normalizeAppOrigin,
 } from './server/extension.ts';
@@ -1083,6 +1084,15 @@ async function startServer() {
 
   app.get('/api/integration/ai-downloader.user.js', sendUserscript);
   app.get('/api/integration/velograb.user.js', sendUserscript);
+
+  app.get('/api/integration/ai-downloader-pc-setup.zip', (req, res) => {
+    const origin = resolveRequestOrigin(req);
+    const zipBuffer = buildPcSetupZip(origin);
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader('Content-Disposition', 'attachment; filename="ai-downloader-pc-setup.zip"');
+    res.setHeader('Content-Length', String(zipBuffer.length));
+    res.send(zipBuffer);
+  });
 
   // Return JSON 404 for unknown API routes
   app.use('/api', (_req, res) => {

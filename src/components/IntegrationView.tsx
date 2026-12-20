@@ -110,13 +110,21 @@ export function IntegrationView() {
             <span>4K</span>
           </div>
         </div>
-        <div className="px-5 py-3 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
-          <span className="inline-flex items-center gap-1.5 text-slate-700 dark:text-slate-200 font-medium">
-            <Zap className="h-3.5 w-3.5 text-blue-500" />
-            Clicking any option auto-opens Ai-Downloader with that exact Song or Movie quality selected
-          </span>
-          <span aria-hidden="true">·</span>
-          <span>Target: <span className="font-mono">{origin}</span></span>
+        <div className="px-5 py-3 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-500 dark:text-slate-400">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <span className="inline-flex items-center gap-1.5 text-slate-700 dark:text-slate-200 font-medium">
+              <Zap className="h-3.5 w-3.5 text-blue-500" />
+              Clicking any option auto-opens Ai-Downloader with that exact Song or Movie quality selected
+            </span>
+          </div>
+          <a
+            href={`/api/integration/ai-downloader-pc-setup.zip?origin=${encodeURIComponent(origin)}`}
+            download="ai-downloader-pc-setup.zip"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700 transition-colors whitespace-nowrap shrink-0"
+          >
+            <Download className="h-3.5 w-3.5" />
+            <span>Download PC Setup (.zip)</span>
+          </a>
         </div>
       </section>
 

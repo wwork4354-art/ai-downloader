@@ -33,7 +33,7 @@ import { ConverterView } from './components/ConverterView';
 import { BatchModal } from './components/BatchModal';
 import { SettingsView } from './components/SettingsView';
 import { IntegrationView } from './components/IntegrationView';
-import { usePWAInstall } from './hooks/usePWAInstall';
+import { InstallModal } from './components/InstallModal';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
 
 const SETTINGS_STORAGE_KEY = 'velograb.settings.v1';
@@ -72,13 +72,13 @@ export default function App() {
 
   const [inspectedJobId, setInspectedJobId] = useState<string | null>(null);
   const [batchModalOpen, setBatchModalOpen] = useState(false);
+  const [installModalOpen, setInstallModalOpen] = useState(false);
   const [toast, setToast] = useState<{ message: string; kind: 'info' | 'error' } | null>(null);
 
   const grabberRef = useRef<HTMLInputElement | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const autoProbedRef = useRef(false);
 
-  const { isInstallable, isInstalled, install } = usePWAInstall();
   const isOnline = useOnlineStatus();
 
   const showToast = (message: string, kind: 'info' | 'error' = 'info') => {
@@ -432,16 +432,14 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            {isInstallable && !isInstalled && (
-              <button
-                type="button"
-                onClick={() => void install()}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700 transition-colors whitespace-nowrap"
-              >
-                <Download className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">Install App</span>
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() => setInstallModalOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700 transition-colors whitespace-nowrap"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>Install</span>
+            </button>
             <button
               type="button"
               onClick={() => setBatchModalOpen(true)}
@@ -676,6 +674,14 @@ export default function App() {
           defaultConnections={settings.maxConnections}
           onClose={() => setBatchModalOpen(false)}
           onSubmitBatch={handleBatchSubmit}
+        />
+      )}
+
+      {/* PC & Mobile Install Modal */}
+      {installModalOpen && (
+        <InstallModal
+          onClose={() => setInstallModalOpen(false)}
+          onOpenIntegration={() => setActiveView('integration')}
         />
       )}
 
