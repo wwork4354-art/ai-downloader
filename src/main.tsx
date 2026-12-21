@@ -42,23 +42,33 @@ class AppErrorBoundary extends Component<{ children: ReactNode }, ErrorBoundaryS
 }
 
 // Clear stale dev service workers and caches so preview always loads fresh modules.
-// Only register the offline static-icon service worker in production builds.
-if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
-  if (import.meta.env.DEV) {
-    navigator.serviceWorker
-      .getRegistrations()
-      .then((regs) => Promise.all(regs.map((r) => r.unregister())))
-      .catch(() => {});
-    if ('caches' in window) {
-      caches
-        .keys()
-        .then((keys) => Promise.all(keys.map((k) => caches.delete(k))))
-        .catch(() => {});
+// Only register the offline static-icon service worker in top-level production contexts.
+if (typeof window !== 'undefined') {
+  try {
+    if ('serviceWorker' in navigator && navigator.serviceWorker) {
+      if (import.meta.env.DEV) {
+        navigator.serviceWorker
+          .getRegistrations()
+          .then((regs) => Promise.all(regs.map((r) => r.unregister())))
+          .catch(() => {});
+        if ('caches' in window && window.caches) {
+          caches
+            .keys()
+            .then((keys) => Promise.all(keys.map((k) => caches.delete(k))))
+            .catch(() => {});
+        }
+      } else if (window.isSecureContext && window.top === window.self) {
+        window.addEventListener('load', () => {
+          try {
+            navigator.serviceWorker.register('/sw.js').catch(() => {});
+          } catch {
+            // Ignore restricted browser contexts
+          }
+        });
+      }
     }
-  } else if (window.isSecureContext) {
-    window.addEventListener('load', () => {
-      navigator.serviceWorker.register('/sw.js').catch(() => {});
-    });
+  } catch {
+    // Ignore SecurityError inside sandboxed or storage-partitioned iframes
   }
 }
 

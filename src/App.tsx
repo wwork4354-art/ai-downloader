@@ -117,6 +117,7 @@ export default function App() {
   useEffect(() => {
     let es: EventSource | null = null;
     let pollTimer: number | null = null;
+    let sseErrors = 0;
     let active = true;
 
     const fetchJobsFallback = () => {
@@ -130,6 +131,9 @@ export default function App() {
 
     try {
       es = new EventSource('/api/downloads/stream');
+      es.onopen = () => {
+        sseErrors = 0;
+      };
       es.onmessage = (event) => {
         try {
           const payload = JSON.parse(event.data);
@@ -141,7 +145,13 @@ export default function App() {
         }
       };
       es.onerror = () => {
-        if (pollTimer === null) {
+        sseErrors += 1;
+        if (sseErrors >= 2) {
+          es?.close();
+          es = null;
+        }
+        if (pollTimer === null && active) {
+          fetchJobsFallback();
           pollTimer = window.setInterval(fetchJobsFallback, 2500);
         }
       };

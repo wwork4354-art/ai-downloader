@@ -720,6 +720,7 @@ async function startServer() {
     res.setHeader('Content-Type', 'text/event-stream');
     res.setHeader('Cache-Control', 'no-cache');
     res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
     res.flushHeaders?.();
     sseClients.add(res);
 
@@ -1546,6 +1547,25 @@ async function startServer() {
     res.setHeader('Content-Disposition', 'attachment; filename="ai-downloader-pc-setup.zip"');
     res.setHeader('Content-Length', String(zipBuffer.length));
     res.send(zipBuffer);
+  });
+
+  // Serve favicon and webmanifest explicitly so browsers never log 404 or MIME errors
+  app.get('/favicon.ico', (_req, res) => {
+    const baseDir = process.env.NODE_ENV === 'production' ? 'dist' : 'public';
+    const iconPath = path.resolve(process.cwd(), baseDir, 'pwa-192x192.png');
+    if (!fs.existsSync(iconPath)) return res.status(204).end();
+    res.setHeader('Content-Type', 'image/png');
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    res.sendFile(iconPath);
+  });
+
+  app.get('/manifest.webmanifest', (_req, res) => {
+    const baseDir = process.env.NODE_ENV === 'production' ? 'dist' : 'public';
+    const manifestPath = path.resolve(process.cwd(), baseDir, 'manifest.webmanifest');
+    if (!fs.existsSync(manifestPath)) return res.status(404).end();
+    res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.sendFile(manifestPath);
   });
 
   // Ensure browsers always fetch the latest service worker without stale HTTP caching
