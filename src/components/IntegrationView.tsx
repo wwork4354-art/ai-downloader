@@ -7,26 +7,46 @@ import {
   Download,
   ExternalLink,
   Globe,
+  Loader2,
   Play,
   Share2,
   Smartphone,
   Zap,
 } from 'lucide-react';
 import { usePWAInstall } from '../hooks/usePWAInstall';
+import {
+  downloadExtensionZip,
+  downloadPcSetupZip,
+  downloadUserscript,
+} from '../lib/extensionBuilder';
 
 export function IntegrationView() {
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [showIOSGuide, setShowIOSGuide] = useState(false);
   const [previewMenuOpen, setPreviewMenuOpen] = useState(true);
+  const [busyKey, setBusyKey] = useState<string | null>(null);
 
   const origin = useMemo(() => {
     if (typeof window === 'undefined') return 'http://localhost:3000';
     return window.location.origin;
   }, []);
 
-  const extensionDownloadUrl = `/api/integration/salman-jatt-extension.zip?origin=${encodeURIComponent(origin)}`;
-  const userscriptDownloadUrl = `/api/integration/salman-jatt.user.js?origin=${encodeURIComponent(origin)}`;
+  const handleDownload = async (key: 'pc' | 'ext' | 'user') => {
+    if (busyKey) return;
+    setBusyKey(key);
+    try {
+      if (key === 'pc') {
+        await downloadPcSetupZip(origin);
+      } else if (key === 'ext') {
+        await downloadExtensionZip(origin);
+      } else {
+        downloadUserscript(origin);
+      }
+    } finally {
+      setBusyKey(null);
+    }
+  };
 
   const bookmarkletCode = useMemo(() => {
     const safeOrigin = JSON.stringify(origin);
@@ -121,14 +141,19 @@ export function IntegrationView() {
               Clicking any option opens Salman Jatt with that quality or translated audio language selected
             </span>
           </div>
-          <a
-            href={`/api/integration/salman-jatt-pc-setup.zip?origin=${encodeURIComponent(origin)}`}
-            download="salman-jatt-pc-setup.zip"
-            className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700 transition-colors whitespace-nowrap shrink-0"
+          <button
+            type="button"
+            disabled={busyKey === 'pc'}
+            onClick={() => void handleDownload('pc')}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0"
           >
-            <Download className="h-3.5 w-3.5" />
-            <span>Download PC Setup (.zip)</span>
-          </a>
+            {busyKey === 'pc' ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Download className="h-3.5 w-3.5" />
+            )}
+            <span>{busyKey === 'pc' ? 'Building ZIP…' : 'Download PC Setup (.zip)'}</span>
+          </button>
         </div>
       </section>
 
@@ -160,14 +185,19 @@ export function IntegrationView() {
           </ol>
 
           <div className="mt-auto pt-2 flex flex-wrap items-center gap-2">
-            <a
-              href={extensionDownloadUrl}
-              download="salman-jatt-extension.zip"
-              className="inline-flex items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-blue-700 transition-colors whitespace-nowrap"
+            <button
+              type="button"
+              disabled={busyKey === 'ext'}
+              onClick={() => void handleDownload('ext')}
+              className="inline-flex items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-60 transition-colors whitespace-nowrap"
             >
-              <Download className="h-4 w-4" />
-              <span>Download Extension (.zip)</span>
-            </a>
+              {busyKey === 'ext' ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Download className="h-4 w-4" />
+              )}
+              <span>{busyKey === 'ext' ? 'Building ZIP…' : 'Download Extension (.zip)'}</span>
+            </button>
             <button
               type="button"
               onClick={() => void copyText('chromeExt', 'chrome://extensions')}
@@ -205,14 +235,15 @@ export function IntegrationView() {
           </ol>
 
           <div className="mt-auto pt-2 flex flex-wrap items-center gap-2">
-            <a
-              href={userscriptDownloadUrl}
-              download="salman-jatt.user.js"
-              className="inline-flex items-center justify-center gap-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0E131D] px-4 py-2.5 text-sm font-medium text-slate-900 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap"
+            <button
+              type="button"
+              disabled={busyKey === 'user'}
+              onClick={() => void handleDownload('user')}
+              className="inline-flex items-center justify-center gap-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0E131D] px-4 py-2.5 text-sm font-medium text-slate-900 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-60 transition-colors whitespace-nowrap"
             >
               <Download className="h-4 w-4" />
               <span>Download Userscript</span>
-            </a>
+            </button>
           </div>
         </section>
 

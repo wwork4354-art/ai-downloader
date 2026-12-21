@@ -3,12 +3,18 @@ import {
   Check,
   Copy,
   Download,
+  Loader2,
   Monitor,
   Puzzle,
   Smartphone,
   X,
 } from 'lucide-react';
 import { usePWAInstall } from '../hooks/usePWAInstall';
+import {
+  downloadExtensionZip,
+  downloadPcSetupZip,
+  downloadUserscript,
+} from '../lib/extensionBuilder';
 
 interface InstallModalProps {
   onClose: () => void;
@@ -21,15 +27,28 @@ export function InstallModal({ onClose, onOpenIntegration }: InstallModalProps) 
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const [tab, setTab] = useState<InstallTab>(isIOS ? 'mobile' : 'pc');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [busyKey, setBusyKey] = useState<string | null>(null);
 
   const origin = useMemo(() => {
     if (typeof window === 'undefined') return 'http://localhost:3000';
     return window.location.origin;
   }, []);
 
-  const pcSetupUrl = `/api/integration/salman-jatt-pc-setup.zip?origin=${encodeURIComponent(origin)}`;
-  const extUrl = `/api/integration/salman-jatt-extension.zip?origin=${encodeURIComponent(origin)}`;
-  const userscriptUrl = `/api/integration/salman-jatt.user.js?origin=${encodeURIComponent(origin)}`;
+  const handleDownload = async (key: 'pc' | 'ext' | 'user') => {
+    if (busyKey) return;
+    setBusyKey(key);
+    try {
+      if (key === 'pc') {
+        await downloadPcSetupZip(origin);
+      } else if (key === 'ext') {
+        await downloadExtensionZip(origin);
+      } else {
+        downloadUserscript(origin);
+      }
+    } finally {
+      setBusyKey(null);
+    }
+  };
 
   const copyText = async (key: string, text: string) => {
     try {
@@ -113,14 +132,19 @@ export function InstallModal({ onClose, onOpenIntegration }: InstallModalProps) 
               </ol>
 
               <div className="flex flex-wrap items-center gap-2 pt-1">
-                <a
-                  href={pcSetupUrl}
-                  download="salman-jatt-pc-setup.zip"
-                  className="inline-flex flex-1 min-w-[200px] items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-blue-700 transition-colors whitespace-nowrap"
+                <button
+                  type="button"
+                  disabled={busyKey === 'pc'}
+                  onClick={() => void handleDownload('pc')}
+                  className="inline-flex flex-1 min-w-[200px] items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-60 transition-colors whitespace-nowrap"
                 >
-                  <Download className="h-4 w-4" />
-                  <span>Download PC Setup (.zip)</span>
-                </a>
+                  {busyKey === 'pc' ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Download className="h-4 w-4" />
+                  )}
+                  <span>{busyKey === 'pc' ? 'Building ZIP…' : 'Download PC Setup (.zip)'}</span>
+                </button>
                 {isInstallable && !isInstalled && (
                   <button
                     type="button"
@@ -148,22 +172,28 @@ export function InstallModal({ onClose, onOpenIntegration }: InstallModalProps) 
               </p>
 
               <div className="flex flex-wrap items-center gap-2">
-                <a
-                  href={extUrl}
-                  download="salman-jatt-extension.zip"
-                  className="inline-flex items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-blue-700 transition-colors whitespace-nowrap"
+                <button
+                  type="button"
+                  disabled={busyKey === 'ext'}
+                  onClick={() => void handleDownload('ext')}
+                  className="inline-flex items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-60 transition-colors whitespace-nowrap"
                 >
-                  <Download className="h-4 w-4" />
-                  <span>Extension (.zip)</span>
-                </a>
-                <a
-                  href={userscriptUrl}
-                  download="salman-jatt.user.js"
-                  className="inline-flex items-center justify-center gap-2 rounded-lg border border-slate-300 dark:border-slate-700 px-4 py-2.5 text-sm font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap"
+                  {busyKey === 'ext' ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Download className="h-4 w-4" />
+                  )}
+                  <span>{busyKey === 'ext' ? 'Building ZIP…' : 'Extension (.zip)'}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={busyKey === 'user'}
+                  onClick={() => void handleDownload('user')}
+                  className="inline-flex items-center justify-center gap-2 rounded-lg border border-slate-300 dark:border-slate-700 px-4 py-2.5 text-sm font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-60 transition-colors whitespace-nowrap"
                 >
                   <Download className="h-4 w-4" />
                   <span>Userscript (.user.js)</span>
-                </a>
+                </button>
                 <button
                   type="button"
                   onClick={() => void copyText('extPage', 'chrome://extensions')}
