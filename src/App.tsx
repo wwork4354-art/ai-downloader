@@ -3,6 +3,7 @@ import {
   AlertCircle,
   ClipboardPaste,
   Download,
+  Languages,
   Link2,
   ListPlus,
   Loader2,
@@ -34,6 +35,8 @@ import { BatchModal } from './components/BatchModal';
 import { SettingsView } from './components/SettingsView';
 import { IntegrationView } from './components/IntegrationView';
 import { InstallModal } from './components/InstallModal';
+import { DubStudioView } from './components/DubStudioView';
+import { ProfileView } from './components/ProfileView';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
 
 const SETTINGS_STORAGE_KEY = 'velograb.settings.v1';
@@ -73,6 +76,9 @@ export default function App() {
   const [inspectedJobId, setInspectedJobId] = useState<string | null>(null);
   const [batchModalOpen, setBatchModalOpen] = useState(false);
   const [installModalOpen, setInstallModalOpen] = useState(false);
+  const [dubUrl, setDubUrl] = useState('');
+  const [dubLang, setDubLang] = useState('en-US');
+  const [dubJob, setDubJob] = useState<DownloadJob | null>(null);
   const [toast, setToast] = useState<{ message: string; kind: 'info' | 'error' } | null>(null);
 
   const grabberRef = useRef<HTMLInputElement | null>(null);
@@ -206,11 +212,23 @@ export default function App() {
     const paramText = params.get('text') || '';
     const paramMode = params.get('mode');
     const paramQuality = params.get('quality');
+    const paramLang = params.get('lang');
     const extractedFromText = paramText.match(/https?:\/\/[^\s]+/i)?.[0] || '';
     const incoming = (paramUrl || extractedFromText).trim();
     if (!incoming || !/^https?:\/\//i.test(incoming)) return;
 
     autoProbedRef.current = true;
+    // Clean URL bar so refreshing does not re-trigger the incoming action
+    window.history.replaceState({}, document.title, window.location.pathname);
+
+    if (paramMode === 'dub') {
+      setDubUrl(incoming);
+      setDubJob(null);
+      if (paramLang) setDubLang(paramLang);
+      setActiveView('dub');
+      return;
+    }
+
     if (paramMode === 'video' || paramMode === 'audio' || paramMode === 'image') {
       setPreferredCategory(paramMode);
     }
@@ -219,8 +237,6 @@ export default function App() {
     }
     setUrlInput(incoming);
     setActiveView('downloads');
-    // Clean URL bar so refreshing does not re-trigger the probe
-    window.history.replaceState({}, document.title, window.location.pathname);
     void runProbeUrl(incoming);
   }, []);
 
@@ -390,12 +406,16 @@ export default function App() {
   };
 
   const breadcrumbTitle =
-    activeView === 'integration'
+    activeView === 'dub'
+      ? 'Listen in Any Language'
+      : activeView === 'integration'
       ? 'Browser & Mobile Grabber'
       : activeView === 'converter'
       ? 'Media Converter'
       : activeView === 'settings'
       ? 'Settings'
+      : activeView === 'profile'
+      ? 'Creator Profile'
       : platformFilter !== 'all'
       ? `${filterLabels[queueFilter]} / ${getPlatformMeta(platformFilter).name}`
       : filterLabels[queueFilter];
@@ -551,11 +571,23 @@ export default function App() {
                       );
                     })}
                   </div>
-                  <div className="flex items-center gap-3 shrink-0">
+                  <div className="flex flex-wrap items-center gap-3 shrink-0">
                     <span className="inline-flex items-center gap-1 font-mono tabular-nums text-blue-600 dark:text-blue-400 whitespace-nowrap">
                       <Zap className="h-3.5 w-3.5" />
                       Turbo {settings.maxConnections}×
                     </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (urlInput.trim()) setDubUrl(urlInput.trim());
+                        setDubJob(null);
+                        setActiveView('dub');
+                      }}
+                      className="inline-flex items-center gap-1 font-medium text-slate-700 dark:text-slate-200 hover:text-blue-600 dark:hover:text-blue-400 transition-colors whitespace-nowrap"
+                    >
+                      <Languages className="h-3.5 w-3.5" />
+                      <span>Listen in Language</span>
+                    </button>
                     <button
                       type="button"
                       onClick={() => setActiveView('integration')}
@@ -580,6 +612,11 @@ export default function App() {
                     setProbeResult(null);
                     setPreferredCategory(null);
                     setPreferredQuality(null);
+                  }}
+                  onOpenDub={(targetUrl) => {
+                    setDubUrl(targetUrl);
+                    setDubJob(null);
+                    setActiveView('dub');
                   }}
                   onStartDownload={handleStartDownload}
                 />
@@ -629,8 +666,22 @@ export default function App() {
                 onResumeAll={() => void callAction('/api/downloads/actions/resume-all')}
                 onClearCompleted={() => void callAction('/api/downloads/actions/clear-completed')}
                 onFocusGrabber={() => grabberRef.current?.focus()}
+                onDubJob={(job) => {
+                  setDubJob(job);
+                  setDubUrl('');
+                  setActiveView('dub');
+                }}
               />
             </>
+          )}
+
+          {activeView === 'dub' && (
+            <DubStudioView
+              initialUrl={dubUrl}
+              initialLang={dubLang}
+              initialJob={dubJob}
+              onClearInitial={() => setDubJob(null)}
+            />
           )}
 
           {activeView === 'integration' && <IntegrationView />}
@@ -653,6 +704,8 @@ export default function App() {
               onUpdateSettings={handleUpdateSettings}
             />
           )}
+
+          {activeView === 'profile' && <ProfileView />}
         </main>
       </div>
 
@@ -665,6 +718,11 @@ export default function App() {
           onResume={(id) => void callAction(`/api/downloads/${encodeURIComponent(id)}/resume`)}
           onRetry={(id) => void callAction(`/api/downloads/${encodeURIComponent(id)}/retry`)}
           onDelete={(id) => void callAction(`/api/downloads/${encodeURIComponent(id)}`, 'DELETE')}
+          onDubJob={(job) => {
+            setDubJob(job);
+            setDubUrl('');
+            setActiveView('dub');
+          }}
         />
       )}
 

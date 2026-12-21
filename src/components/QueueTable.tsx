@@ -7,6 +7,7 @@ import {
   Clock,
   Film,
   Image as ImageIcon,
+  Languages,
   Layers,
   Loader2,
   Music,
@@ -33,6 +34,7 @@ interface QueueTableProps {
   onResumeAll: () => void;
   onClearCompleted: () => void;
   onFocusGrabber: () => void;
+  onDubJob?: (job: DownloadJob) => void;
 }
 
 type SortKey = 'newest' | 'name' | 'size' | 'progress' | 'status';
@@ -104,6 +106,7 @@ export function QueueTable({
   onResumeAll,
   onClearCompleted,
   onFocusGrabber,
+  onDubJob,
 }: QueueTableProps) {
   const [sortKey, setSortKey] = useState<SortKey>('newest');
   const [sortAsc, setSortAsc] = useState(false);
@@ -375,14 +378,26 @@ export function QueueTable({
                           </button>
                         )}
                         {job.status === 'completed' && job.hasOutputFile && (
-                          <a
-                            href={`/api/downloads/${encodeURIComponent(job.id)}/file`}
-                            download={job.filename}
-                            title="Save file to device"
-                            className="rounded-md p-1.5 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/10 transition-colors"
-                          >
-                            <ArrowDownToLine className="h-3.5 w-3.5" />
-                          </a>
+                          <>
+                            {onDubJob && job.category !== 'image' && (
+                              <button
+                                type="button"
+                                onClick={() => onDubJob(job)}
+                                title="Listen in English or another language"
+                                className="rounded-md p-1.5 text-blue-600 dark:text-blue-400 hover:bg-blue-600/10 transition-colors"
+                              >
+                                <Languages className="h-3.5 w-3.5" />
+                              </button>
+                            )}
+                            <a
+                              href={`/api/downloads/${encodeURIComponent(job.id)}/file`}
+                              download={job.filename}
+                              title="Save file to device"
+                              className="rounded-md p-1.5 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/10 transition-colors"
+                            >
+                              <ArrowDownToLine className="h-3.5 w-3.5" />
+                            </a>
+                          </>
                         )}
                         <button
                           type="button"

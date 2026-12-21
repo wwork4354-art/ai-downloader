@@ -4,19 +4,21 @@ import {
   CheckCircle2,
   Film,
   Image as ImageIcon,
+  Languages,
   Layers,
   Music,
   PauseCircle,
   Puzzle,
   Settings,
   Sliders,
+  User,
   X,
 } from 'lucide-react';
 import type { DownloadJob, PlatformId } from '../types';
 import { PLATFORM_LIST, getPlatformMeta } from '../lib/format';
 import { PlatformIcon } from './PlatformIcon';
 
-export type ActiveView = 'downloads' | 'integration' | 'converter' | 'settings';
+export type ActiveView = 'downloads' | 'dub' | 'integration' | 'converter' | 'settings' | 'profile';
 export type QueueFilter = 'all' | 'video' | 'audio' | 'image' | 'active' | 'completed' | 'paused';
 
 interface SidebarProps {
@@ -193,6 +195,21 @@ export function Sidebar({
         <button
           type="button"
           onClick={() => {
+            onSelectView('dub');
+            onCloseMobile();
+          }}
+          className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm font-medium transition-colors whitespace-nowrap ${
+            activeView === 'dub'
+              ? 'bg-blue-600/10 text-blue-700 dark:bg-blue-500/15 dark:text-blue-300'
+              : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/70'
+          }`}
+        >
+          <Languages className="h-4 w-4 shrink-0 opacity-80" />
+          <span>Listen in Language</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => {
             onSelectView('integration');
             onCloseMobile();
           }}
@@ -235,6 +252,24 @@ export function Sidebar({
           <Settings className="h-4 w-4 shrink-0 opacity-80" />
           <span>Settings</span>
         </button>
+        <button
+          type="button"
+          onClick={() => {
+            onSelectView('profile');
+            onCloseMobile();
+          }}
+          className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm font-medium transition-colors whitespace-nowrap ${
+            activeView === 'profile'
+              ? 'bg-blue-600/10 text-blue-700 dark:bg-blue-500/15 dark:text-blue-300'
+              : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/70'
+          }`}
+        >
+          <User className="h-4 w-4 shrink-0 opacity-80" />
+          <span>Creator Profile</span>
+        </button>
+        <p className="px-2.5 pt-2 text-[11px] text-slate-400 dark:text-slate-500 truncate">
+          By Salman Jatt
+        </p>
       </div>
     </aside>
   );

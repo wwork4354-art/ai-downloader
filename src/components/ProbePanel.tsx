@@ -6,6 +6,7 @@ import {
   Download,
   Film,
   Image as ImageIcon,
+  Languages,
   Music,
   Plus,
   X,
@@ -21,6 +22,7 @@ interface ProbePanelProps {
   initialCategory?: MediaCategory | null;
   initialQuality?: string | null;
   onClose: () => void;
+  onOpenDub?: (url: string) => void;
   onStartDownload: (payload: {
     url: string;
     resolvedUrl: string | null;
@@ -46,6 +48,7 @@ export function ProbePanel({
   initialCategory,
   initialQuality,
   onClose,
+  onOpenDub,
   onStartDownload,
 }: ProbePanelProps) {
   const [selectedCategory, setSelectedCategory] = useState<MediaCategory>(
@@ -312,7 +315,18 @@ export function ProbePanel({
                 </span>
               )}
             </div>
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {onOpenDub && selectedCategory !== 'image' && (
+                <button
+                  type="button"
+                  onClick={() => onOpenDub(probe.url)}
+                  title="Listen to this video or audio in English or another language"
+                  className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-blue-500/35 bg-blue-600/8 px-3 py-2 text-sm font-medium text-blue-700 dark:text-blue-300 hover:bg-blue-600/15 transition-colors whitespace-nowrap"
+                >
+                  <Languages className="h-4 w-4" />
+                  <span>Translate</span>
+                </button>
+              )}
               <button
                 type="button"
                 disabled={submitting || !activeFormat}

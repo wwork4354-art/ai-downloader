@@ -34,6 +34,23 @@ import {
   buildUserscript,
   normalizeAppOrigin,
 } from './server/extension.ts';
+import {
+  DUB_LANGUAGES,
+  DUB_VOICES,
+  MAX_DUB_DURATION_SEC,
+  MAX_DUB_TEXT_CHARS,
+  convertWavToMp3,
+  ensureGeminiConfigured,
+  extractCompressedAudio,
+  formatGeminiError,
+  muxDubbedAudioIntoVideo,
+  resolveDubLanguage,
+  resolveDubVoice,
+  synthesizeSpeechWav,
+  transcribeAudioBuffer,
+  translateTranscript,
+} from './server/translate.ts';
+import type { DubResult } from './src/types.ts';
 
 dotenv.config();
 
@@ -41,11 +58,28 @@ const PORT = Number(process.env.PORT) || 3000;
 const DATA_DIR = path.resolve(os.tmpdir(), 'velograb-storage');
 const JOBS_DIR = path.join(DATA_DIR, 'jobs');
 const CONVERTS_DIR = path.join(DATA_DIR, 'converts');
+const DUBS_DIR = path.join(DATA_DIR, 'dubs');
 const MAX_UPLOAD_BYTES = 250 * 1024 * 1024; // 250 MB local converter cap
+const MAX_DUB_UPLOAD_BYTES = 100 * 1024 * 1024; // 100 MB dubbing upload cap
+const MAX_DUB_URL_BYTES = 60 * 1024 * 1024; // 60 MB direct URL sample cap
 const MAX_THUMB_BYTES = 5 * 1024 * 1024;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 fs.mkdirSync(JOBS_DIR, { recursive: true });
 fs.mkdirSync(CONVERTS_DIR, { recursive: true });
+fs.mkdirSync(DUBS_DIR, { recursive: true });
+
+interface DubRecord {
+  id: string;
+  dir: string;
+  wavPath: string;
+  mp3Path: string | null;
+  muxedVideoPath: string | null;
+  safeBaseName: string;
+  createdAt: number;
+}
+
+const dubRecords = new Map<string, DubRecord>();
 
 interface InternalJob extends DownloadJob {
   outputPath: string | null;
@@ -1048,6 +1082,426 @@ async function startServer() {
       scheduleBroadcast();
       res.status(500).json({ error: err?.message || 'Conversion failed.' });
     }
+  });
+
+  // Multi-Language Listen & Dubbing API (Gemini transcribe -> translate -> TTS)
+  const buildDubArtifact = async (params: {
+    id: string;
+    workDir: string;
+    sourceLabel: string;
+    originalText: string;
+    targetLangRaw: unknown;
+    voiceRaw: unknown;
+    videoSourcePath?: string | null;
+  }): Promise<DubResult> => {
+    const language = resolveDubLanguage(params.targetLangRaw);
+    const voice = resolveDubVoice(params.voiceRaw);
+    const translatedFull = await translateTranscript(params.originalText, language);
+    const truncated = translatedFull.length > MAX_DUB_TEXT_CHARS;
+    const wavBuf = await synthesizeSpeechWav(translatedFull, language, voice);
+
+    const wavPath = resolveSafeChildPath(params.workDir, 'dub.wav');
+    fs.writeFileSync(wavPath, wavBuf);
+
+    const ffmpegVer = await findFfmpegVersion();
+    let mp3Path: string | null = null;
+    let muxedVideoPath: string | null = null;
+
+    if (ffmpegVer) {
+      try {
+        const candidateMp3 = resolveSafeChildPath(params.workDir, 'dub.mp3');
+        await convertWavToMp3(wavPath, candidateMp3);
+        if (fs.existsSync(candidateMp3)) mp3Path = candidateMp3;
+      } catch {
+        // Optional MP3 conversion failed; WAV remains available
+      }
+
+      if (params.videoSourcePath && fs.existsSync(params.videoSourcePath)) {
+        try {
+          const candidateMux = resolveSafeChildPath(params.workDir, 'dubbed.mp4');
+          await muxDubbedAudioIntoVideo(params.videoSourcePath, wavPath, candidateMux);
+          if (fs.existsSync(candidateMux)) muxedVideoPath = candidateMux;
+        } catch {
+          // Optional mux failed; audio dub remains playable & downloadable
+        }
+      }
+    }
+
+    const safeBaseName = sanitizeFilename(
+      `${params.sourceLabel.replace(/\.[a-z0-9]{2,5}$/i, '')}_${language.name}`,
+      'ai_downloader_dub'
+    );
+    const createdAt = Date.now();
+    dubRecords.set(params.id, {
+      id: params.id,
+      dir: params.workDir,
+      wavPath,
+      mp3Path,
+      muxedVideoPath,
+      safeBaseName,
+      createdAt,
+    });
+
+    // Keep disk usage tidy (retain last 20 generated dubs)
+    if (dubRecords.size > 20) {
+      const oldest = Array.from(dubRecords.values()).sort((a, b) => a.createdAt - b.createdAt)[0];
+      if (oldest && oldest.id !== params.id) {
+        fs.rmSync(oldest.dir, { recursive: true, force: true });
+        dubRecords.delete(oldest.id);
+      }
+    }
+
+    return {
+      id: params.id,
+      sourceLabel: params.sourceLabel,
+      language,
+      voice,
+      originalText: params.originalText,
+      translatedText: truncated ? translatedFull.slice(0, MAX_DUB_TEXT_CHARS) : translatedFull,
+      truncated,
+      audioUrl: `/api/dub/audio/${encodeURIComponent(params.id)}?format=wav`,
+      mp3Url: mp3Path ? `/api/dub/audio/${encodeURIComponent(params.id)}?format=mp3` : null,
+      muxedVideoUrl: muxedVideoPath
+        ? `/api/dub/audio/${encodeURIComponent(params.id)}?format=video`
+        : null,
+      audioSizeBytes: wavBuf.length,
+      createdAt,
+    };
+  };
+
+  app.get('/api/dub/options', async (_req, res) => {
+    const [ffmpegVer, ytdlp] = await Promise.all([findFfmpegVersion(), findYtdlp()]);
+    res.json({
+      languages: DUB_LANGUAGES,
+      voices: DUB_VOICES,
+      ffmpegAvailable: Boolean(ffmpegVer),
+      ytdlpAvailable: Boolean(ytdlp.path),
+      maxDurationSec: MAX_DUB_DURATION_SEC,
+      maxTextChars: MAX_DUB_TEXT_CHARS,
+    });
+  });
+
+  app.post('/api/dub/from-text', async (req, res) => {
+    const id = crypto.randomUUID();
+    const workDir = resolveSafeChildPath(DUBS_DIR, id);
+    try {
+      ensureGeminiConfigured();
+      const rawText = String(req.body?.text || '').trim();
+      if (!rawText) {
+        return res.status(400).json({ error: 'Paste a video script, transcript, or lyrics first.' });
+      }
+      if (rawText.length > 6000) {
+        return res.status(400).json({ error: 'Text is too long (maximum 6,000 characters per dub).' });
+      }
+      const sourceLabel = sanitizeFilename(String(req.body?.title || 'Translated Script'), 'Translated Script');
+      fs.mkdirSync(workDir, { recursive: true });
+      const result = await buildDubArtifact({
+        id,
+        workDir,
+        sourceLabel,
+        originalText: rawText,
+        targetLangRaw: req.body?.targetLang,
+        voiceRaw: req.body?.voice,
+      });
+      res.json(result);
+    } catch (err: any) {
+      fs.rmSync(workDir, { recursive: true, force: true });
+      const { status, message } = formatGeminiError(err);
+      res.status(status).json({ error: message });
+    }
+  });
+
+  app.post('/api/dub/from-job/:id', async (req, res) => {
+    const job = jobs.get(req.params.id);
+    if (!job || !job.outputPath || !fs.existsSync(job.outputPath)) {
+      return res.status(404).json({ error: 'Completed download file was not found.' });
+    }
+    if (job.category === 'image') {
+      return res.status(400).json({ error: 'Images do not have an audio track to translate.' });
+    }
+    const ffmpegVer = await findFfmpegVersion();
+    if (!ffmpegVer) {
+      return res.status(501).json({ error: 'FFmpeg is required on the server to extract audio tracks.' });
+    }
+
+    const id = crypto.randomUUID();
+    const workDir = resolveSafeChildPath(DUBS_DIR, id);
+    fs.mkdirSync(workDir, { recursive: true });
+    try {
+      ensureGeminiConfigured();
+      const extractedMp3 = resolveSafeChildPath(workDir, 'source.mp3');
+      await extractCompressedAudio(job.outputPath, extractedMp3);
+      const audioBuf = fs.readFileSync(extractedMp3);
+      const originalText = await transcribeAudioBuffer(audioBuf, 'audio/mp3');
+      fs.rmSync(extractedMp3, { force: true });
+
+      const result = await buildDubArtifact({
+        id,
+        workDir,
+        sourceLabel: job.title || job.filename,
+        originalText,
+        targetLangRaw: req.body?.targetLang,
+        voiceRaw: req.body?.voice,
+        videoSourcePath: job.category === 'video' ? job.outputPath : null,
+      });
+      res.json(result);
+    } catch (err: any) {
+      fs.rmSync(workDir, { recursive: true, force: true });
+      const { status, message } = formatGeminiError(err);
+      res.status(status).json({ error: message });
+    }
+  });
+
+  app.post('/api/dub/from-file', async (req, res) => {
+    const ffmpegVer = await findFfmpegVersion();
+    if (!ffmpegVer) {
+      return res.status(501).json({ error: 'FFmpeg is required on the server to extract audio.' });
+    }
+
+    const originalName = sanitizeFilename(String(req.query.filename || 'media'), 'media');
+    const isVideo =
+      String(req.query.isVideo || '') === '1' ||
+      /\.(mp4|mkv|webm|mov|avi|m4v|ts|flv)$/i.test(originalName);
+    const id = crypto.randomUUID();
+    const workDir = resolveSafeChildPath(DUBS_DIR, id);
+    fs.mkdirSync(workDir, { recursive: true });
+
+    const inExtMatch = originalName.match(/\.([a-z0-9]{2,5})$/i);
+    const inputPath = resolveSafeChildPath(
+      workDir,
+      `upload.${inExtMatch ? inExtMatch[1].toLowerCase() : 'bin'}`
+    );
+
+    let received = 0;
+    try {
+      ensureGeminiConfigured();
+      const ws = fs.createWriteStream(inputPath);
+      await new Promise<void>((resolve, reject) => {
+        req.on('data', (chunk: Buffer) => {
+          received += chunk.length;
+          if (received > MAX_DUB_UPLOAD_BYTES) {
+            ws.destroy();
+            req.destroy();
+            reject(new Error('File exceeds the 100 MB audio translation limit.'));
+            return;
+          }
+          ws.write(chunk);
+        });
+        req.on('end', () => ws.end(() => resolve()));
+        req.on('error', (err) => {
+          ws.destroy();
+          reject(err);
+        });
+      });
+
+      if (received === 0) {
+        throw new Error('Uploaded file is empty.');
+      }
+
+      const extractedMp3 = resolveSafeChildPath(workDir, 'source.mp3');
+      await extractCompressedAudio(inputPath, extractedMp3);
+      const audioBuf = fs.readFileSync(extractedMp3);
+      const originalText = await transcribeAudioBuffer(audioBuf, 'audio/mp3');
+      fs.rmSync(extractedMp3, { force: true });
+
+      const result = await buildDubArtifact({
+        id,
+        workDir,
+        sourceLabel: originalName,
+        originalText,
+        targetLangRaw: req.query.targetLang,
+        voiceRaw: req.query.voice,
+        videoSourcePath: isVideo ? inputPath : null,
+      });
+
+      fs.rmSync(inputPath, { force: true });
+      res.json(result);
+    } catch (err: any) {
+      fs.rmSync(workDir, { recursive: true, force: true });
+      const { status, message } = formatGeminiError(err);
+      res.status(status).json({ error: message });
+    }
+  });
+
+  app.post('/api/dub/from-url', async (req, res) => {
+    const rawUrl = String(req.body?.url || '').trim();
+    if (!rawUrl) {
+      return res.status(400).json({ error: 'Please paste a video or audio URL first.' });
+    }
+
+    // Strict SSRF check first before probing or spawning any tool
+    try {
+      await validatePublicHttpUrl(rawUrl);
+    } catch (err: any) {
+      return res.status(400).json({ error: err?.message || 'Invalid or disallowed URL.' });
+    }
+
+    const id = crypto.randomUUID();
+    const workDir = resolveSafeChildPath(DUBS_DIR, id);
+    fs.mkdirSync(workDir, { recursive: true });
+
+    try {
+      ensureGeminiConfigured();
+      const ffmpegVer = await findFfmpegVersion();
+      if (!ffmpegVer) {
+        throw new Error('FFmpeg is required on the server to process audio streams.');
+      }
+
+      const probe = await probeMediaUrl(rawUrl);
+      const directFormat = probe.formats.find((f) => Boolean(f.sourceUrl) && f.category !== 'image');
+      const directMediaUrl =
+        (probe.isDirectMedia && probe.category !== 'image' ? probe.url : null) ||
+        directFormat?.sourceUrl ||
+        null;
+
+      const sourcePath = resolveSafeChildPath(workDir, 'fetched.bin');
+      const extractedMp3 = resolveSafeChildPath(workDir, 'source.mp3');
+      let canMuxVideo = false;
+
+      if (directMediaUrl) {
+        await validatePublicHttpUrl(directMediaUrl);
+        const { response } = await safeFetch(directMediaUrl, { method: 'GET' }, 5, 25000);
+        if (!response.ok || !response.body) {
+          throw new Error(`Could not fetch media stream (HTTP ${response.status}).`);
+        }
+        const ct = (response.headers.get('content-type') || '').toLowerCase();
+        canMuxVideo = ct.startsWith('video/') || /\.(mp4|mkv|webm|mov|m4v)(\?|$)/i.test(directMediaUrl);
+
+        const ws = fs.createWriteStream(sourcePath);
+        const reader = response.body.getReader();
+        let downloaded = 0;
+        try {
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            downloaded += value.byteLength;
+            if (downloaded > MAX_DUB_URL_BYTES) {
+              await reader.cancel().catch(() => {});
+              break;
+            }
+            ws.write(Buffer.from(value));
+          }
+        } finally {
+          await new Promise<void>((resolve) => ws.end(() => resolve()));
+        }
+        if (downloaded === 0) throw new Error('Fetched media stream is empty.');
+        await extractCompressedAudio(sourcePath, extractedMp3);
+      } else {
+        const ytdlp = await findYtdlp();
+        if (!ytdlp.path) {
+          fs.rmSync(workDir, { recursive: true, force: true });
+          return res.status(422).json({
+            error: `${probe.platformName} pages require yt-dlp on this server host to pull the live audio track directly. You can upload the downloaded video/audio file here, paste the transcript or lyrics in Script mode, or run the PC Setup bundle with yt-dlp.`,
+            needsTool: true,
+            platformName: probe.platformName,
+          });
+        }
+        const outTemplate = resolveSafeChildPath(workDir, 'yt_audio.%(ext)s');
+        await new Promise<void>((resolve, reject) => {
+          const proc = spawn(
+            ytdlp.path!,
+            [
+              '--no-playlist',
+              '-f',
+              'bestaudio/best',
+              '-x',
+              '--audio-format',
+              'mp3',
+              '--max-filesize',
+              '50M',
+              '-o',
+              outTemplate,
+              '--',
+              rawUrl,
+            ],
+            { stdio: ['ignore', 'ignore', 'pipe'] }
+          );
+          let stderr = '';
+          const timer = setTimeout(() => {
+            proc.kill('SIGTERM');
+            reject(new Error('Audio extraction timed out.'));
+          }, 120000);
+          proc.stderr.on('data', (chunk) => {
+            stderr += String(chunk);
+            if (stderr.length > 3000) stderr = stderr.slice(-3000);
+          });
+          proc.on('error', (e) => {
+            clearTimeout(timer);
+            reject(e);
+          });
+          proc.on('close', (code) => {
+            clearTimeout(timer);
+            if (code === 0) resolve();
+            else reject(new Error(stderr.trim().split('\n').pop() || 'yt-dlp could not extract audio.'));
+          });
+        });
+
+        const produced = fs.readdirSync(workDir).find((f) => f.startsWith('yt_audio.'));
+        if (!produced) throw new Error('Audio track could not be extracted from this link.');
+        const ytFile = resolveSafeChildPath(workDir, produced);
+        await extractCompressedAudio(ytFile, extractedMp3);
+        fs.rmSync(ytFile, { force: true });
+      }
+
+      const audioBuf = fs.readFileSync(extractedMp3);
+      const originalText = await transcribeAudioBuffer(audioBuf, 'audio/mp3');
+      fs.rmSync(extractedMp3, { force: true });
+
+      const result = await buildDubArtifact({
+        id,
+        workDir,
+        sourceLabel: probe.title || `${probe.platformName} Media`,
+        originalText,
+        targetLangRaw: req.body?.targetLang,
+        voiceRaw: req.body?.voice,
+        videoSourcePath: canMuxVideo && fs.existsSync(sourcePath) ? sourcePath : null,
+      });
+
+      fs.rmSync(sourcePath, { force: true });
+      res.json(result);
+    } catch (err: any) {
+      fs.rmSync(workDir, { recursive: true, force: true });
+      const { status, message } = formatGeminiError(err);
+      res.status(status).json({ error: message });
+    }
+  });
+
+  app.get('/api/dub/audio/:id', (req, res) => {
+    const id = String(req.params.id || '');
+    if (!UUID_RE.test(id)) {
+      return res.status(400).json({ error: 'Invalid audio ID.' });
+    }
+    const rec = dubRecords.get(id);
+    if (!rec) {
+      return res.status(404).json({ error: 'Translated audio is no longer available.' });
+    }
+    const format = String(req.query.format || 'wav');
+    const isDownload = String(req.query.download || '') === '1';
+
+    let filePath: string | null = rec.wavPath;
+    let ext = 'wav';
+    let contentType = 'audio/wav';
+    if (format === 'mp3') {
+      filePath = rec.mp3Path;
+      ext = 'mp3';
+      contentType = 'audio/mpeg';
+    } else if (format === 'video') {
+      filePath = rec.muxedVideoPath;
+      ext = 'mp4';
+      contentType = 'video/mp4';
+    }
+
+    if (!filePath || !fs.existsSync(filePath)) {
+      return res.status(404).json({ error: 'Requested audio format is not available.' });
+    }
+
+    const downloadName = sanitizeFilename(`${rec.safeBaseName}.${ext}`, `dub.${ext}`);
+    if (isDownload) {
+      return res.download(filePath, downloadName);
+    }
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('Cache-Control', 'no-store');
+    res.sendFile(filePath);
   });
 
   // Browser & Mobile Integration Downloads (real MV3 Extension ZIP & Userscript)

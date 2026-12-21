@@ -129,10 +129,11 @@ function buildContentScript(appOrigin: string): string {
     return location.href;
   }
 
-  function openInAiDownloader(url, mode, quality) {
+  function openInAiDownloader(url, mode, quality, lang) {
     let target = APP_ORIGIN + '/?url=' + encodeURIComponent(url) + '&auto=1';
     if (mode) target += '&mode=' + encodeURIComponent(mode);
     if (quality) target += '&quality=' + encodeURIComponent(quality);
+    if (lang) target += '&lang=' + encodeURIComponent(lang);
     window.open(target, '_blank', 'noopener,noreferrer');
   }
 
@@ -146,6 +147,8 @@ function buildContentScript(appOrigin: string): string {
     { label: 'HD Video', meta: '720p MP4', mode: 'video', quality: '720p' },
     { label: 'Song / Audio MP3', meta: '320 kbps', mode: 'audio', quality: 'audio_320' },
     { label: 'Cover Thumbnail', meta: 'Image', mode: 'image', quality: 'image_orig' },
+    { label: 'Listen in English', meta: 'Dub Audio', mode: 'dub', quality: '', lang: 'en-US' },
+    { label: 'Listen in Any Language', meta: '18+ Langs', mode: 'dub', quality: '', lang: 'ur-PK' },
   ];
 
   function ensureOverlay() {
@@ -188,7 +191,7 @@ function buildContentScript(appOrigin: string): string {
         e.stopPropagation();
         const url = activeVideo ? resolveTargetUrl(activeVideo) : location.href;
         wrap.classList.remove('open');
-        openInAiDownloader(url, opt.mode, opt.quality);
+        openInAiDownloader(url, opt.mode, opt.quality, opt.lang);
       });
       menu.appendChild(item);
     }
@@ -429,6 +432,7 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
     <button id="btn4k" class="primary" type="button">Movie / Video (4K / 1080p)</button>
     <button id="btnMp3" class="secondary" type="button">Song (MP3)</button>
     <button id="btnImg" class="secondary" type="button">Thumbnail</button>
+    <button id="btnDub" class="secondary" type="button" style="grid-column: span 2; border-color: #2563eb; color: #93c5fd;">Listen in English / Any Language</button>
   </div>
   <script src="popup.js"></script>
 </body>
@@ -440,16 +444,18 @@ const urlBox = document.getElementById('urlBox');
 const btn4k = document.getElementById('btn4k');
 const btnMp3 = document.getElementById('btnMp3');
 const btnImg = document.getElementById('btnImg');
+const btnDub = document.getElementById('btnDub');
 let currentUrl = '';
 
-function send(mode, quality) {
+function send(mode, quality, lang) {
   if (!/^https?:\\/\\//i.test(currentUrl)) return;
-  const target =
+  let target =
     APP_ORIGIN +
     '/?url=' + encodeURIComponent(currentUrl) +
     '&mode=' + encodeURIComponent(mode) +
-    '&quality=' + encodeURIComponent(quality) +
     '&auto=1';
+  if (quality) target += '&quality=' + encodeURIComponent(quality);
+  if (lang) target += '&lang=' + encodeURIComponent(lang);
   chrome.tabs.create({ url: target });
 }
 
@@ -461,11 +467,13 @@ chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
   btn4k.disabled = !valid;
   btnMp3.disabled = !valid;
   btnImg.disabled = !valid;
+  btnDub.disabled = !valid;
 });
 
 btn4k.addEventListener('click', () => send('video', '2160p'));
 btnMp3.addEventListener('click', () => send('audio', 'audio_320'));
 btnImg.addEventListener('click', () => send('image', 'image_orig'));
+btnDub.addEventListener('click', () => send('dub', '', 'en-US'));
 `;
 
   const readme = `Ai-Downloader Browser Extension (Chrome / Edge / Brave / Opera)
@@ -489,6 +497,7 @@ TikTok, Reddit, X / Twitter, LinkedIn, or any website, the floating
 - HD Video (720p MP4)
 - Song / Audio (MP3 320 kbps)
 - Cover Thumbnail (Image)
+- Listen in English / Any Language (18+ dubbed audio languages)
 `;
 
   const entries: ZipEntry[] = [

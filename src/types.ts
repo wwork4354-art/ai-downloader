@@ -157,3 +157,40 @@ export const DEFAULT_SETTINGS: AppSettings = {
   autoStartDownload: true,
   autoFetchOnPaste: true,
 };
+
+export interface DubLanguageOption {
+  code: string;
+  name: string;
+  nativeName: string;
+}
+
+export interface DubVoiceOption {
+  id: 'Kore' | 'Puck' | 'Charon' | 'Fenrir' | 'Zephyr';
+  label: string;
+  description: string;
+}
+
+export interface DubOptionsResponse {
+  languages: DubLanguageOption[];
+  voices: DubVoiceOption[];
+  ffmpegAvailable: boolean;
+  ytdlpAvailable: boolean;
+  maxDurationSec: number;
+  maxTextChars: number;
+}
+
+export interface DubResult {
+  id: string;
+  sourceLabel: string;
+  language: DubLanguageOption;
+  voice: DubVoiceOption['id'];
+  originalText: string;
+  translatedText: string;
+  truncated: boolean;
+  audioUrl: string;
+  mp3Url: string | null;
+  muxedVideoUrl: string | null;
+  audioSizeBytes: number;
+  createdAt: number;
+}
+

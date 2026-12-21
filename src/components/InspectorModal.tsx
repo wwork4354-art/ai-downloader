@@ -1,6 +1,7 @@
 import {
   ArrowDownToLine,
   ExternalLink,
+  Languages,
   Pause,
   Play,
   RotateCcw,
@@ -24,6 +25,7 @@ interface InspectorModalProps {
   onResume: (id: string) => void;
   onRetry: (id: string) => void;
   onDelete: (id: string) => void;
+  onDubJob?: (job: DownloadJob) => void;
 }
 
 function SpeedSparkline({ samples }: { samples: DownloadJob['speedHistory'] }) {
@@ -78,6 +80,7 @@ export function InspectorModal({
   onResume,
   onRetry,
   onDelete,
+  onDubJob,
 }: InspectorModalProps) {
   const meta = getPlatformMeta(job.platform);
   const safeExternal = isSafeExternalUrl(job.url);
@@ -318,14 +321,29 @@ export function InspectorModal({
               </button>
             )}
             {job.status === 'completed' && job.hasOutputFile && (
-              <a
-                href={`/api/downloads/${encodeURIComponent(job.id)}/file`}
-                download={job.filename}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-emerald-700 transition-colors"
-              >
-                <ArrowDownToLine className="h-3.5 w-3.5" />
-                <span>Save File</span>
-              </a>
+              <>
+                {onDubJob && job.category !== 'image' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onDubJob(job);
+                      onClose();
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-blue-500/35 bg-blue-600/10 px-3.5 py-1.5 text-xs font-medium text-blue-700 dark:text-blue-300 hover:bg-blue-600/20 transition-colors"
+                  >
+                    <Languages className="h-3.5 w-3.5" />
+                    <span>Listen in Language</span>
+                  </button>
+                )}
+                <a
+                  href={`/api/downloads/${encodeURIComponent(job.id)}/file`}
+                  download={job.filename}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-emerald-700 transition-colors"
+                >
+                  <ArrowDownToLine className="h-3.5 w-3.5" />
+                  <span>Save File</span>
+                </a>
+              </>
             )}
           </div>
         </div>

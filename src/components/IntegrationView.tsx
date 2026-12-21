@@ -56,7 +56,7 @@ export function IntegrationView() {
 
       {/* Interactive Live Preview of the Floating YouTube Bar */}
       <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] overflow-hidden">
-        <div className="relative h-64 sm:h-72 bg-gradient-to-br from-slate-900 via-slate-800 to-[#0B0F17] flex items-center justify-center">
+        <div className="relative h-72 sm:h-80 bg-gradient-to-br from-slate-900 via-slate-800 to-[#0B0F17] flex items-center justify-center">
           <div className="flex flex-col items-center gap-2 text-slate-400 pr-24 sm:pr-0">
             <span className="flex h-12 w-12 items-center justify-center rounded-full bg-white/10 text-white">
               <Play className="h-5 w-5 ml-0.5" />
@@ -89,6 +89,8 @@ export function IntegrationView() {
                   { label: 'HD Video', meta: '720p MP4' },
                   { label: 'Song / Audio MP3', meta: '320 kbps' },
                   { label: 'Cover Thumbnail', meta: 'Image' },
+                  { label: 'Listen in English', meta: 'Dub Audio' },
+                  { label: 'Listen in Any Language', meta: '18+ Langs' },
                 ].map((opt) => (
                   <div
                     key={opt.label}
@@ -114,7 +116,7 @@ export function IntegrationView() {
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
             <span className="inline-flex items-center gap-1.5 text-slate-700 dark:text-slate-200 font-medium">
               <Zap className="h-3.5 w-3.5 text-blue-500" />
-              Clicking any option auto-opens Ai-Downloader with that exact Song or Movie quality selected
+              Clicking any option opens Ai-Downloader with that quality or translated audio language selected
             </span>
           </div>
           <a
