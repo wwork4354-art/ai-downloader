@@ -163,8 +163,8 @@ function buildContentScript(appOrigin: string): string {
     bar.type = 'button';
     bar.className = 'ai-dl-bar';
     bar.innerHTML =
-      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v12"/><path d="m7 11 5 5 5-5"/><path d="M5 20h14"/></svg>' +
-      '<span>Ai-Downloader</span>' +
+      '<span style="display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;border-radius:4px;background:#2563eb;color:#fff;font-size:9px;font-weight:800;letter-spacing:-0.02em;flex-shrink:0;">SJ</span>' +
+      '<span>Salman Jatt</span>' +
       '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="width:12px;height:12px;opacity:0.8"><path d="m6 9 6 6 6-6"/></svg>';
 
     const menu = document.createElement('div');
@@ -306,11 +306,11 @@ function buildContentScript(appOrigin: string): string {
 export function buildUserscript(appOrigin: string): string {
   const safeOrigin = normalizeAppOrigin(appOrigin);
   return `// ==UserScript==
-// @name         Ai-Downloader — IDM YouTube & Media Grabber
+// @name         Salman Jatt — IDM YouTube & Media Grabber
 // @namespace    ${safeOrigin}
-// @version      1.1.0
-// @description  Shows an IDM-style floating "Ai-Downloader" menu over YouTube, Instagram, Facebook, Snapchat, TikTok, Reddit, X, LinkedIn, and HTML5 videos to grab Songs (MP3) and Movies (4K/1080p/720p).
-// @author       Ai-Downloader
+// @version      1.2.0
+// @description  Shows an IDM-style floating "SJ Salman Jatt" menu over YouTube, Instagram, Facebook, Snapchat, TikTok, Reddit, X, LinkedIn, and HTML5 videos to grab Songs (MP3) and Movies (4K/1080p/720p).
+// @author       Salman Jatt
 // @match        *://*/*
 // @grant        none
 // @run-at       document-idle
@@ -325,16 +325,16 @@ function buildExtensionEntries(safeOrigin: string): ZipEntry[] {
   const manifest = JSON.stringify(
     {
       manifest_version: 3,
-      name: 'Ai-Downloader — IDM YouTube Grabber',
-      version: '1.1.0',
+      name: 'Salman Jatt — IDM YouTube Grabber',
+      version: '1.2.0',
       description:
-        'Shows an IDM-style floating Ai-Downloader button over YouTube, Instagram, Facebook, Snapchat, TikTok, Reddit, X, and LinkedIn videos to download Songs (MP3) and Movies (4K/1080p/720p).',
+        'Shows an IDM-style floating SJ Salman Jatt button over YouTube, Instagram, Facebook, Snapchat, TikTok, Reddit, X, and LinkedIn videos to download Songs (MP3) and Movies (4K/1080p/720p).',
       permissions: ['contextMenus', 'activeTab', 'scripting'],
       background: {
         service_worker: 'background.js',
       },
       action: {
-        default_title: 'Ai-Downloader',
+        default_title: 'Salman Jatt',
         default_popup: 'popup.html',
       },
       content_scripts: [
@@ -357,12 +357,12 @@ function buildExtensionEntries(safeOrigin: string): ZipEntry[] {
 
 chrome.runtime.onInstalled.addListener(() => {
   chrome.contextMenus.create({
-    id: 'ai-downloader-video',
-    title: 'Download with Ai-Downloader (4K / MP4)',
+    id: 'salman-jatt-video',
+    title: 'Download with Salman Jatt (4K / MP4)',
     contexts: ['page', 'link', 'video', 'audio', 'image'],
   });
   chrome.contextMenus.create({
-    id: 'ai-downloader-audio',
+    id: 'salman-jatt-audio',
     title: 'Download Song / Audio (MP3 320k)',
     contexts: ['page', 'link', 'video', 'audio'],
   });
@@ -371,7 +371,7 @@ chrome.runtime.onInstalled.addListener(() => {
 chrome.contextMenus.onClicked.addListener((info, tab) => {
   const raw = info.srcUrl || info.linkUrl || info.pageUrl || (tab && tab.url) || '';
   if (!/^https?:\\/\\//i.test(raw)) return;
-  const isAudio = info.menuItemId === 'ai-downloader-audio';
+  const isAudio = info.menuItemId === 'salman-jatt-audio';
   const target =
     APP_ORIGIN +
     '/?url=' + encodeURIComponent(raw) +
@@ -425,7 +425,7 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
   </style>
 </head>
 <body>
-  <h1>Ai-Downloader</h1>
+  <h1 style="display:flex;align-items:center;gap:8px;"><span style="display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:6px;background:#2563eb;color:#fff;font-size:11px;font-weight:800;">SJ</span>Salman Jatt</h1>
   <p>Grab the playing song, movie, or image from this tab.</p>
   <div id="urlBox" class="url">Detecting current tab…</div>
   <div class="grid">
@@ -476,10 +476,10 @@ btnImg.addEventListener('click', () => send('image', 'image_orig'));
 btnDub.addEventListener('click', () => send('dub', '', 'en-US'));
 `;
 
-  const readme = `Ai-Downloader Browser Extension (Chrome / Edge / Brave / Opera)
+  const readme = `Salman Jatt Browser Extension (Chrome / Edge / Brave / Opera)
 ===============================================================
 
-Configured Ai-Downloader URL: ${safeOrigin}
+Configured Salman Jatt URL: ${safeOrigin}
 
 Install in 3 easy steps:
 1. Extract this ZIP folder anywhere on your computer.
@@ -491,7 +491,7 @@ Install in 3 easy steps:
 
 Whenever you play a song or movie on YouTube, Instagram, Facebook, Snapchat,
 TikTok, Reddit, X / Twitter, LinkedIn, or any website, the floating
-"Ai-Downloader" menu appears over the video so you can download:
+"SJ Salman Jatt" menu appears over the video so you can download:
 - Movie / Video 4K (2160p MP4)
 - Full HD Video (1080p MP4)
 - HD Video (720p MP4)
@@ -524,7 +524,7 @@ export function buildExtensionZip(appOrigin: string): Buffer {
   const safeOrigin = normalizeAppOrigin(appOrigin);
   const rawEntries = buildExtensionEntries(safeOrigin);
   return buildZipBuffer(
-    rawEntries.map((e) => ({ name: `ai-downloader-extension/${e.name}`, content: e.content }))
+    rawEntries.map((e) => ({ name: `salman-jatt-extension/${e.name}`, content: e.content }))
   );
 }
 
@@ -536,9 +536,9 @@ export function buildPcSetupZip(appOrigin: string): Buffer {
 
   const installWindowsBat = `@echo off
 setlocal
-title Ai-Downloader PC Setup
+title Salman Jatt PC Setup
 echo ============================================
-echo   Ai-Downloader PC Setup (Windows)
+echo   Salman Jatt PC Setup (Windows)
 echo ============================================
 echo.
 echo [1/3] Checking winget for yt-dlp and ffmpeg...
@@ -552,14 +552,14 @@ if %errorlevel%==0 (
   echo winget not found. You can install yt-dlp manually with: pip install -U yt-dlp
 )
 echo.
-echo [2/3] Creating Ai-Downloader Desktop shortcut...
+echo [2/3] Creating Salman Jatt Desktop shortcut...
 set "DESKTOP=%USERPROFILE%\\Desktop"
-set "URL_FILE=%DESKTOP%\\Ai-Downloader.url"
+set "URL_FILE=%DESKTOP%\\Salman-Jatt.url"
 > "%URL_FILE%" echo [InternetShortcut]
 >> "%URL_FILE%" echo URL=${safeUrl}
 echo Created: %URL_FILE%
 echo.
-echo [3/3] Opening Ai-Downloader in standalone app window...
+echo [3/3] Opening Salman Jatt in standalone app window...
 where msedge >nul 2>nul
 if %errorlevel%==0 (
   start "" msedge --app=${safeUrl}
@@ -568,7 +568,7 @@ if %errorlevel%==0 (
 )
 echo.
 echo Done! Next, load the "extension" folder inside chrome://extensions
-echo ^(Developer mode ON -^> Load unpacked^) to show the floating Ai-Downloader
+echo ^(Developer mode ON -^> Load unpacked^) to show the floating Salman Jatt
 echo button over YouTube, Instagram, Facebook, TikTok, Reddit, X, and LinkedIn!
 pause
 `;
@@ -579,7 +579,7 @@ set -euo pipefail
 APP_URL="${safeUrl}"
 
 echo "============================================"
-echo "  Ai-Downloader PC Setup (macOS / Linux)"
+echo "  Salman Jatt PC Setup (macOS / Linux)"
 echo "============================================"
 
 if [[ "\$(uname -s)" == "Darwin" ]]; then
@@ -609,19 +609,19 @@ echo "and select the 'extension' folder to enable the floating YouTube download 
 
   const shortcutUrl = `[InternetShortcut]\r\nURL=${safeUrl}\r\n`;
 
-  const setupReadme = `Ai-Downloader — Complete PC Installer Bundle
+  const setupReadme = `Salman Jatt — Complete PC Installer Bundle
 ==============================================
 
 Configured App URL: ${safeUrl}
 
 What is inside this folder:
 1. Install-Windows.bat    -> Double-click on Windows to install yt-dlp + FFmpeg,
-                             create a Desktop shortcut, and launch Ai-Downloader.
+                             create a Desktop shortcut, and launch Salman Jatt.
 2. Install-Mac-Linux.sh   -> Run "bash Install-Mac-Linux.sh" on macOS or Linux
-                             to install yt-dlp + FFmpeg and open Ai-Downloader.
-3. Open-Ai-Downloader.url -> Direct 1-click shortcut to open Ai-Downloader.
+                             to install yt-dlp + FFmpeg and open Salman Jatt.
+3. Open-Salman-Jatt.url   -> Direct 1-click shortcut to open Salman Jatt.
 4. extension/             -> Chrome / Edge / Brave / Opera extension that puts
-                             the floating "Ai-Downloader" Song & Movie button
+                             the floating "SJ Salman Jatt" Song & Movie button
                              directly on top of YouTube and social videos!
 
 How to enable the floating button over YouTube videos:
@@ -635,11 +635,11 @@ plus any direct MP4, MKV, WebM, MP3, M4A, WAV, JPG, PNG, or WebP link.
 `;
 
   const entries: ZipEntry[] = [
-    { name: 'Ai-Downloader-PC/Install-Windows.bat', content: installWindowsBat },
-    { name: 'Ai-Downloader-PC/Install-Mac-Linux.sh', content: installMacLinuxSh },
-    { name: 'Ai-Downloader-PC/Open-Ai-Downloader.url', content: shortcutUrl },
-    { name: 'Ai-Downloader-PC/README.txt', content: setupReadme },
-    ...rawEntries.map((e) => ({ name: `Ai-Downloader-PC/extension/${e.name}`, content: e.content })),
+    { name: 'Salman-Jatt-PC/Install-Windows.bat', content: installWindowsBat },
+    { name: 'Salman-Jatt-PC/Install-Mac-Linux.sh', content: installMacLinuxSh },
+    { name: 'Salman-Jatt-PC/Open-Salman-Jatt.url', content: shortcutUrl },
+    { name: 'Salman-Jatt-PC/README.txt', content: setupReadme },
+    ...rawEntries.map((e) => ({ name: `Salman-Jatt-PC/extension/${e.name}`, content: e.content })),
   ];
 
   return buildZipBuffer(entries);

@@ -604,7 +604,7 @@ export default function App() {
                       className="inline-flex items-center gap-1 font-medium text-slate-700 dark:text-slate-200 hover:text-blue-600 dark:hover:text-blue-400 transition-colors whitespace-nowrap"
                     >
                       <Puzzle className="h-3.5 w-3.5" />
-                      <span>Ai-Downloader Button</span>
+                      <span>Salman Jatt Button</span>
                     </button>
                   </div>
                 </div>

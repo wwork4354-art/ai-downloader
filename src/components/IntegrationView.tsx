@@ -25,8 +25,8 @@ export function IntegrationView() {
     return window.location.origin;
   }, []);
 
-  const extensionDownloadUrl = `/api/integration/ai-downloader-extension.zip?origin=${encodeURIComponent(origin)}`;
-  const userscriptDownloadUrl = `/api/integration/ai-downloader.user.js?origin=${encodeURIComponent(origin)}`;
+  const extensionDownloadUrl = `/api/integration/salman-jatt-extension.zip?origin=${encodeURIComponent(origin)}`;
+  const userscriptDownloadUrl = `/api/integration/salman-jatt.user.js?origin=${encodeURIComponent(origin)}`;
 
   const bookmarkletCode = useMemo(() => {
     const safeOrigin = JSON.stringify(origin);
@@ -47,10 +47,10 @@ export function IntegrationView() {
     <div className="space-y-6 animate-subtle-rise max-w-5xl">
       <div>
         <h2 className="font-display text-xl font-semibold text-slate-900 dark:text-slate-100">
-          Connect Ai-Downloader Like IDM
+          Connect Salman Jatt Like IDM
         </h2>
         <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-          Show the floating <strong className="font-medium text-slate-700 dark:text-slate-200">Ai-Downloader</strong> bar on top of playing YouTube songs, movies, and videos across Instagram, Facebook, Snapchat, TikTok, Reddit, X, and LinkedIn on PC and mobile.
+          Show the floating <strong className="font-medium text-slate-700 dark:text-slate-200">Salman Jatt</strong> bar on top of playing YouTube songs, movies, and videos across Instagram, Facebook, Snapchat, TikTok, Reddit, X, and LinkedIn on PC and mobile.
         </p>
       </div>
 
@@ -73,8 +73,10 @@ export function IntegrationView() {
               onClick={() => setPreviewMenuOpen((prev) => !prev)}
               className="inline-flex items-center gap-1.5 rounded-lg border border-blue-400/70 bg-[#0B0F17]/95 px-3 py-2 text-xs font-semibold text-white shadow-lg hover:bg-blue-600 transition-colors"
             >
-              <Download className="h-3.5 w-3.5 text-blue-400" />
-              <span>Ai-Downloader</span>
+              <span className="flex h-4 w-4 items-center justify-center rounded bg-blue-600 text-[9px] font-bold text-white leading-none">
+                SJ
+              </span>
+              <span>Salman Jatt</span>
               <ChevronDown className="h-3.5 w-3.5 opacity-80" />
             </button>
 
@@ -116,12 +118,12 @@ export function IntegrationView() {
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
             <span className="inline-flex items-center gap-1.5 text-slate-700 dark:text-slate-200 font-medium">
               <Zap className="h-3.5 w-3.5 text-blue-500" />
-              Clicking any option opens Ai-Downloader with that quality or translated audio language selected
+              Clicking any option opens Salman Jatt with that quality or translated audio language selected
             </span>
           </div>
           <a
-            href={`/api/integration/ai-downloader-pc-setup.zip?origin=${encodeURIComponent(origin)}`}
-            download="ai-downloader-pc-setup.zip"
+            href={`/api/integration/salman-jatt-pc-setup.zip?origin=${encodeURIComponent(origin)}`}
+            download="salman-jatt-pc-setup.zip"
             className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700 transition-colors whitespace-nowrap shrink-0"
           >
             <Download className="h-3.5 w-3.5" />
@@ -148,11 +150,11 @@ export function IntegrationView() {
           </div>
 
           <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-            Adds the floating <strong>Ai-Downloader</strong> button right on top of YouTube songs &amp; movies (plus right-click <strong>Download with Ai-Downloader</strong> and <strong>Song / Audio MP3</strong> menu items).
+            Adds the floating <strong>Salman Jatt</strong> button right on top of YouTube songs &amp; movies (plus right-click <strong>Download with Salman Jatt</strong> and <strong>Song / Audio MP3</strong> menu items).
           </p>
 
           <ol className="space-y-1.5 text-xs text-slate-600 dark:text-slate-400 list-decimal list-inside">
-            <li>Download and unzip <span className="font-mono text-slate-800 dark:text-slate-200">ai-downloader-extension.zip</span>.</li>
+            <li>Download and unzip <span className="font-mono text-slate-800 dark:text-slate-200">salman-jatt-extension.zip</span>.</li>
             <li>Open <span className="font-mono text-slate-800 dark:text-slate-200">chrome://extensions</span> (or <span className="font-mono text-slate-800 dark:text-slate-200">edge://extensions</span>).</li>
             <li>Enable <strong>Developer mode</strong>, click <strong>Load unpacked</strong>, and select the unzipped folder.</li>
           </ol>
@@ -160,7 +162,7 @@ export function IntegrationView() {
           <div className="mt-auto pt-2 flex flex-wrap items-center gap-2">
             <a
               href={extensionDownloadUrl}
-              download="ai-downloader-extension.zip"
+              download="salman-jatt-extension.zip"
               className="inline-flex items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-blue-700 transition-colors whitespace-nowrap"
             >
               <Download className="h-4 w-4" />
@@ -193,19 +195,19 @@ export function IntegrationView() {
           </div>
 
           <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-            Works on Firefox, Safari, Chrome, and mobile browsers supporting userscripts. Automatically attaches the <strong>Ai-Downloader</strong> Song &amp; Movie menu over YouTube and HTML5 videos.
+            Works on Firefox, Safari, Chrome, and mobile browsers supporting userscripts. Automatically attaches the <strong>Salman Jatt</strong> Song &amp; Movie menu over YouTube and HTML5 videos.
           </p>
 
           <ol className="space-y-1.5 text-xs text-slate-600 dark:text-slate-400 list-decimal list-inside">
             <li>Install Tampermonkey (PC) or Kiwi Browser / Userscripts (Mobile).</li>
-            <li>Download or open <span className="font-mono text-slate-800 dark:text-slate-200">ai-downloader.user.js</span>.</li>
+            <li>Download or open <span className="font-mono text-slate-800 dark:text-slate-200">salman-jatt.user.js</span>.</li>
             <li>Confirm installation once — the menu appears automatically on videos.</li>
           </ol>
 
           <div className="mt-auto pt-2 flex flex-wrap items-center gap-2">
             <a
               href={userscriptDownloadUrl}
-              download="ai-downloader.user.js"
+              download="salman-jatt.user.js"
               className="inline-flex items-center justify-center gap-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0E131D] px-4 py-2.5 text-sm font-medium text-slate-900 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap"
             >
               <Download className="h-4 w-4" />
@@ -230,12 +232,12 @@ export function IntegrationView() {
           </div>
 
           <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-            Install <strong>Ai-Downloader</strong> as an app on your phone or PC. On Android, tap <strong>Share → Ai-Downloader</strong> directly from the YouTube, Instagram, Facebook, or TikTok app to auto-load the song or movie.
+            Install <strong>Salman Jatt</strong> as an app on your phone or PC. On Android, tap <strong>Share → Salman Jatt</strong> directly from the YouTube, Instagram, Facebook, or TikTok app to auto-load the song or movie.
           </p>
 
           <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
             <Share2 className="h-3.5 w-3.5 shrink-0 text-blue-500" />
-            <span>Incoming shared links automatically open &amp; probe inside Ai-Downloader.</span>
+            <span>Incoming shared links automatically open &amp; probe inside Salman Jatt.</span>
           </div>
 
           <div className="mt-auto pt-2 flex flex-wrap items-center gap-2">
@@ -251,7 +253,7 @@ export function IntegrationView() {
                 className="inline-flex items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-blue-700 transition-colors whitespace-nowrap"
               >
                 <Download className="h-4 w-4" />
-                <span>Install Ai-Downloader</span>
+                <span>Install Salman Jatt</span>
               </button>
             ) : isIOS ? (
               <button
@@ -273,7 +275,7 @@ export function IntegrationView() {
             <div className="rounded-lg border border-blue-500/30 bg-blue-500/8 px-3.5 py-2.5 text-xs text-slate-700 dark:text-slate-200 leading-relaxed">
               1. Tap the <strong>Share</strong> icon in Safari toolbar.<br />
               2. Scroll down and tap <strong>Add to Home Screen</strong>.<br />
-              3. Launch Ai-Downloader from your home screen anytime.
+              3. Launch Salman Jatt from your home screen anytime.
             </div>
           )}
         </section>
@@ -294,7 +296,7 @@ export function IntegrationView() {
           </div>
 
           <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-            Drag this button to your bookmarks bar (or copy the snippet on mobile). Whenever a YouTube song or movie plays, click it to send the link straight to Ai-Downloader.
+            Drag this button to your bookmarks bar (or copy the snippet on mobile). Whenever a YouTube song or movie plays, click it to send the link straight to Salman Jatt.
           </p>
 
           <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0B0F17] p-2.5 font-mono text-[11px] text-slate-600 dark:text-slate-400 truncate">
@@ -313,7 +315,7 @@ export function IntegrationView() {
               title="Drag to bookmarks bar or click to copy"
             >
               <Bookmark className="h-4 w-4" />
-              <span>Ai-Downloader Grab</span>
+              <span>Salman Jatt Grab</span>
             </a>
             <button
               type="button"

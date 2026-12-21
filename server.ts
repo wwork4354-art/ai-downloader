@@ -1521,7 +1521,7 @@ async function startServer() {
     const origin = resolveRequestOrigin(req);
     const zipBuffer = buildExtensionZip(origin);
     res.setHeader('Content-Type', 'application/zip');
-    res.setHeader('Content-Disposition', 'attachment; filename="ai-downloader-extension.zip"');
+    res.setHeader('Content-Disposition', 'attachment; filename="salman-jatt-extension.zip"');
     res.setHeader('Content-Length', String(zipBuffer.length));
     res.send(zipBuffer);
   };
@@ -1530,24 +1530,29 @@ async function startServer() {
     const origin = resolveRequestOrigin(req);
     const script = buildUserscript(origin);
     res.setHeader('Content-Type', 'text/javascript; charset=utf-8');
-    res.setHeader('Content-Disposition', 'attachment; filename="ai-downloader.user.js"');
+    res.setHeader('Content-Disposition', 'attachment; filename="salman-jatt.user.js"');
     res.send(script);
   };
 
-  app.get('/api/integration/ai-downloader-extension.zip', sendExtensionZip);
-  app.get('/api/integration/extension.zip', sendExtensionZip);
-
-  app.get('/api/integration/ai-downloader.user.js', sendUserscript);
-  app.get('/api/integration/velograb.user.js', sendUserscript);
-
-  app.get('/api/integration/ai-downloader-pc-setup.zip', (req, res) => {
+  const sendPcSetupZip = (req: Request, res: Response) => {
     const origin = resolveRequestOrigin(req);
     const zipBuffer = buildPcSetupZip(origin);
     res.setHeader('Content-Type', 'application/zip');
-    res.setHeader('Content-Disposition', 'attachment; filename="ai-downloader-pc-setup.zip"');
+    res.setHeader('Content-Disposition', 'attachment; filename="salman-jatt-pc-setup.zip"');
     res.setHeader('Content-Length', String(zipBuffer.length));
     res.send(zipBuffer);
-  });
+  };
+
+  app.get('/api/integration/salman-jatt-extension.zip', sendExtensionZip);
+  app.get('/api/integration/ai-downloader-extension.zip', sendExtensionZip);
+  app.get('/api/integration/extension.zip', sendExtensionZip);
+
+  app.get('/api/integration/salman-jatt.user.js', sendUserscript);
+  app.get('/api/integration/ai-downloader.user.js', sendUserscript);
+  app.get('/api/integration/velograb.user.js', sendUserscript);
+
+  app.get('/api/integration/salman-jatt-pc-setup.zip', sendPcSetupZip);
+  app.get('/api/integration/ai-downloader-pc-setup.zip', sendPcSetupZip);
 
   // Serve favicon and webmanifest explicitly so browsers never log 404 or MIME errors
   app.get('/favicon.ico', (_req, res) => {
@@ -1601,7 +1606,7 @@ async function startServer() {
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Ai-Downloader server running on http://localhost:${PORT}`);
+    console.log(`Salman Jatt server running on http://localhost:${PORT}`);
   });
 }
 

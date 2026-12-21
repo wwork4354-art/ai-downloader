@@ -1,6 +1,5 @@
 import {
   Activity,
-  ArrowDown,
   CheckCircle2,
   Film,
   Image as ImageIcon,
@@ -90,11 +89,11 @@ export function Sidebar({
           }}
           className="flex items-center gap-2.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 rounded-md"
         >
-          <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-600 text-white">
-            <ArrowDown className="h-4 w-4 stroke-[2.5]" />
+          <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-600 font-display text-xs font-bold tracking-tight text-white">
+            SJ
           </span>
           <span className="font-display text-lg font-bold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap">
-            Ai-Downloader
+            Salman Jatt
           </span>
         </button>
         <button

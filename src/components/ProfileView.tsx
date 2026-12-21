@@ -90,7 +90,7 @@ export function ProfileView() {
           Creator Profile
         </h2>
         <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-          Meet the designer and publisher behind Ai-Downloader.
+          Meet the designer and publisher behind Salman Jatt.
         </p>
       </div>
 
@@ -111,7 +111,7 @@ export function ProfileView() {
               </span>
             </div>
             <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-              Web Designer · App Developer · Published Creator of Ai-Downloader
+              Web Designer · App Developer · Published Creator of Salman Jatt
             </p>
           </div>
         </div>
@@ -120,7 +120,7 @@ export function ProfileView() {
           <div className="space-y-3 text-sm sm:text-[15px] leading-relaxed text-slate-700 dark:text-slate-300">
             <p>
               <strong className="font-semibold text-slate-900 dark:text-slate-100">
-                Ai-Downloader
+                Salman Jatt
               </strong>{' '}
               was designed, launched, and published by{' '}
               <strong className="font-semibold text-slate-900 dark:text-slate-100">

@@ -27,9 +27,9 @@ export function InstallModal({ onClose, onOpenIntegration }: InstallModalProps) 
     return window.location.origin;
   }, []);
 
-  const pcSetupUrl = `/api/integration/ai-downloader-pc-setup.zip?origin=${encodeURIComponent(origin)}`;
-  const extUrl = `/api/integration/ai-downloader-extension.zip?origin=${encodeURIComponent(origin)}`;
-  const userscriptUrl = `/api/integration/ai-downloader.user.js?origin=${encodeURIComponent(origin)}`;
+  const pcSetupUrl = `/api/integration/salman-jatt-pc-setup.zip?origin=${encodeURIComponent(origin)}`;
+  const extUrl = `/api/integration/salman-jatt-extension.zip?origin=${encodeURIComponent(origin)}`;
+  const userscriptUrl = `/api/integration/salman-jatt.user.js?origin=${encodeURIComponent(origin)}`;
 
   const copyText = async (key: string, text: string) => {
     try {
@@ -53,10 +53,10 @@ export function InstallModal({ onClose, onOpenIntegration }: InstallModalProps) 
         <div className="flex items-start justify-between gap-4 px-5 py-4 border-b border-slate-200 dark:border-slate-800">
           <div>
             <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-slate-100">
-              Install Ai-Downloader
+              Install Salman Jatt
             </h2>
             <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-              Run Ai-Downloader on your PC or phone and connect it with all platforms.
+              Run Salman Jatt on your PC or phone and connect it with all platforms.
             </p>
           </div>
           <button
@@ -107,7 +107,7 @@ export function InstallModal({ onClose, onOpenIntegration }: InstallModalProps) 
               </p>
 
               <ol className="space-y-1.5 text-xs text-slate-600 dark:text-slate-400 list-decimal list-inside rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0B0F17] p-3.5">
-                <li>Download and extract <span className="font-mono text-slate-800 dark:text-slate-200">ai-downloader-pc-setup.zip</span>.</li>
+                <li>Download and extract <span className="font-mono text-slate-800 dark:text-slate-200">salman-jatt-pc-setup.zip</span>.</li>
                 <li>Windows: double-click <span className="font-mono text-slate-800 dark:text-slate-200">Install-Windows.bat</span>.<br />Mac / Linux: run <span className="font-mono text-slate-800 dark:text-slate-200">bash Install-Mac-Linux.sh</span>.</li>
                 <li>Load the included <span className="font-mono text-slate-800 dark:text-slate-200">extension</span> folder in <span className="font-mono text-slate-800 dark:text-slate-200">chrome://extensions</span> (Developer mode ON).</li>
               </ol>
@@ -115,7 +115,7 @@ export function InstallModal({ onClose, onOpenIntegration }: InstallModalProps) 
               <div className="flex flex-wrap items-center gap-2 pt-1">
                 <a
                   href={pcSetupUrl}
-                  download="ai-downloader-pc-setup.zip"
+                  download="salman-jatt-pc-setup.zip"
                   className="inline-flex flex-1 min-w-[200px] items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-blue-700 transition-colors whitespace-nowrap"
                 >
                   <Download className="h-4 w-4" />
@@ -144,13 +144,13 @@ export function InstallModal({ onClose, onOpenIntegration }: InstallModalProps) 
           {tab === 'extension' && (
             <>
               <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-                Install the floating <strong>Ai-Downloader</strong> button so every YouTube song or movie (and Instagram, Facebook, Snapchat, TikTok, Reddit, X, LinkedIn videos) shows a quick 4K / 1080p / 720p / MP3 dropdown right over the player.
+                Install the floating <strong>Salman Jatt</strong> button so every YouTube song or movie (and Instagram, Facebook, Snapchat, TikTok, Reddit, X, LinkedIn videos) shows a quick 4K / 1080p / 720p / MP3 dropdown right over the player.
               </p>
 
               <div className="flex flex-wrap items-center gap-2">
                 <a
                   href={extUrl}
-                  download="ai-downloader-extension.zip"
+                  download="salman-jatt-extension.zip"
                   className="inline-flex items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-blue-700 transition-colors whitespace-nowrap"
                 >
                   <Download className="h-4 w-4" />
@@ -158,7 +158,7 @@ export function InstallModal({ onClose, onOpenIntegration }: InstallModalProps) 
                 </a>
                 <a
                   href={userscriptUrl}
-                  download="ai-downloader.user.js"
+                  download="salman-jatt.user.js"
                   className="inline-flex items-center justify-center gap-2 rounded-lg border border-slate-300 dark:border-slate-700 px-4 py-2.5 text-sm font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap"
                 >
                   <Download className="h-4 w-4" />
@@ -183,7 +183,7 @@ export function InstallModal({ onClose, onOpenIntegration }: InstallModalProps) 
           {tab === 'mobile' && (
             <>
               <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-                Install <strong>Ai-Downloader</strong> on your Android phone, iPhone, or iPad. On Android, tapping <strong>Share → Ai-Downloader</strong> inside YouTube, Instagram, Facebook, or TikTok automatically opens and loads the song or movie.
+                Install <strong>Salman Jatt</strong> on your Android phone, iPhone, or iPad. On Android, tapping <strong>Share → Salman Jatt</strong> inside YouTube, Instagram, Facebook, or TikTok automatically opens and loads the song or movie.
               </p>
 
               {isInstalled ? (

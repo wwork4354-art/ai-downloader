@@ -1,5 +1,5 @@
 // Self-healing Service Worker: clears stale caches and never intercepts Vite dev modules or API streams.
-const CACHE_NAME = 'ai-downloader-static-v2';
+const CACHE_NAME = 'salman-jatt-static-v1';
 const STATIC_ASSETS = ['/manifest.webmanifest', '/icon.svg', '/pwa-192x192.png', '/apple-touch-icon.png'];
 
 self.addEventListener('install', (event) => {

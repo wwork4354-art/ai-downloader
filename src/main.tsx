@@ -16,7 +16,7 @@ class AppErrorBoundary extends Component<{ children: ReactNode }, ErrorBoundaryS
   }
 
   componentDidCatch(error: Error, info: ErrorInfo) {
-    console.error('Ai-Downloader runtime error:', error, info.componentStack);
+    console.error('Salman Jatt runtime error:', error, info.componentStack);
   }
 
   render() {
@@ -24,7 +24,7 @@ class AppErrorBoundary extends Component<{ children: ReactNode }, ErrorBoundaryS
       return (
         <div className="min-h-screen flex items-center justify-center bg-[#0B0F17] text-slate-100 p-6">
           <div className="max-w-md w-full rounded-xl border border-slate-800 bg-[#111827] p-6 text-center space-y-4">
-            <h1 className="text-lg font-semibold">Ai-Downloader encountered an error</h1>
+            <h1 className="text-lg font-semibold">Salman Jatt encountered an error</h1>
             <p className="text-sm text-slate-400 break-words">{this.state.message}</p>
             <button
               type="button"
