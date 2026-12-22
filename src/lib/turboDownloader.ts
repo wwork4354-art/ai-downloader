@@ -1,5 +1,5 @@
 import type { DownloadJob, SegmentState, SpeedSample } from '../types';
-import { buildProxyDownloadUrl, triggerAnchorDownload } from './saveFile';
+import { buildForcedDownloadUrl, triggerAnchorDownload } from './saveFile';
 import { isPcEngineStreamUrl } from './pcEngine';
 
 interface TurboSegmentBuffer {
@@ -170,12 +170,12 @@ function finalizeBlob(session: TurboSession) {
   emitUpdate(session);
   activeSessions.delete(session.job.id);
 
-  // Automatically trigger real browser file save straight to PC Downloads folder
-  triggerAnchorDownload(blobUrl, session.filename, false);
+  // Automatically trigger real hidden <a download> save straight to PC Downloads folder
+  triggerAnchorDownload(blobUrl, session.filename);
 }
 
 function canSwitchToProxy(session: TurboSession): boolean {
-  if (!session.backendAvailable || session.usedProxy) return false;
+  if (session.usedProxy) return false;
   if (session.url.startsWith('/') || session.url.startsWith('blob:') || isPcEngineStreamUrl(session.url)) {
     return false;
   }
@@ -203,22 +203,19 @@ function fallbackDirectBrowserDownload(session: TurboSession, reason: string) {
     errorMessage: null,
     segments: [],
   };
-  // Surface non-blocking fallback note in UI toast via caller if needed
-  console.info(`[Salman Jatt Turbo] ${reason} — falling back to direct browser download.`);
+  console.info(`[Salman Jatt Turbo] ${reason} — forcing attachment download via /api/download.`);
   emitUpdate(session);
   activeSessions.delete(session.job.id);
-  // PC Local Engine & same-origin URLs include Content-Disposition: attachment so
-  // direct anchor click saves straight to Downloads without opening a blank tab.
-  let sameOrigin = session.url.startsWith('/');
-  if (!sameOrigin) {
-    try {
-      sameOrigin = new URL(session.url, window.location.origin).origin === window.location.origin;
-    } catch {
-      sameOrigin = false;
-    }
-  }
-  const canDirectAttach = sameOrigin || isPcEngineStreamUrl(session.url);
-  triggerAnchorDownload(session.url, session.filename, !canDirectAttach);
+  // NEVER open a new tab or inline player: route remote URLs through /api/download
+  // (Content-Disposition: attachment + Content-Type: application/octet-stream).
+  const isLocalOrPc =
+    session.url.startsWith('/') ||
+    session.url.startsWith('blob:') ||
+    isPcEngineStreamUrl(session.url);
+  const attachUrl = isLocalOrPc
+    ? session.url
+    : buildForcedDownloadUrl(session.url, session.filename);
+  triggerAnchorDownload(attachUrl, session.filename);
 }
 
 async function fetchSegment(session: TurboSession, seg: TurboSegmentBuffer): Promise<'done' | 'paused' | 'cors' | 'error'> {
@@ -369,7 +366,7 @@ async function runSession(session: TurboSession): Promise<void> {
         } else if (!rRes.ok) {
           if (canSwitchToProxy(session)) {
             session.usedProxy = true;
-            session.url = buildProxyDownloadUrl(session.url, session.filename);
+            session.url = buildForcedDownloadUrl(session.url, session.filename);
             session.segments = [];
             void runSession(session);
             return;
@@ -378,10 +375,10 @@ async function runSession(session: TurboSession): Promise<void> {
           return;
         }
       } catch {
-        // Cross-origin CORS blocked range/fetch -> retry same-origin proxy first so Blob download succeeds
+        // Cross-origin CORS blocked range/fetch -> retry same-origin /api/download proxy first so Blob download succeeds
         if (canSwitchToProxy(session)) {
           session.usedProxy = true;
-          session.url = buildProxyDownloadUrl(session.url, session.filename);
+          session.url = buildForcedDownloadUrl(session.url, session.filename);
           session.segments = [];
           void runSession(session);
           return;
@@ -457,7 +454,7 @@ async function runSession(session: TurboSession): Promise<void> {
   if (results.includes('cors')) {
     if (canSwitchToProxy(session)) {
       session.usedProxy = true;
-      session.url = buildProxyDownloadUrl(session.url, session.filename);
+      session.url = buildForcedDownloadUrl(session.url, session.filename);
       session.segments = [];
       session.job = { ...session.job, totalBytes: 0, downloadedBytes: 0, progress: 0 };
       void runSession(session);

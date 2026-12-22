@@ -12,6 +12,19 @@ export function sanitizeDownloadFilename(name: string, fallback = 'video.mp4'): 
   return (cleaned || fallback).slice(0, 180);
 }
 
+export function ensureExtension(
+  filename: string,
+  category?: DownloadJob['category'],
+  container?: string
+): string {
+  const safe = sanitizeDownloadFilename(filename);
+  if (/\.[a-z0-9]{2,5}$/i.test(safe)) return safe;
+  const fallbackExt =
+    (container || '').replace(/[^a-z0-9]/gi, '').toLowerCase() ||
+    (category === 'audio' ? 'mp3' : category === 'image' ? 'jpg' : category === 'file' ? 'bin' : 'mp4');
+  return `${safe}.${fallbackExt}`;
+}
+
 export function revokeCachedBlobUrl(jobId: string): void {
   const url = savedBlobCache.get(jobId);
   if (url) {
@@ -26,29 +39,28 @@ export function clearCachedBlobUrls(jobIds: string[]): void {
   }
 }
 
-export function buildProxyDownloadUrl(url: string, filename: string): string {
-  const safeName = sanitizeDownloadFilename(filename);
-  return `/api/proxy-download?url=${encodeURIComponent(url)}&filename=${encodeURIComponent(safeName)}`;
+/**
+ * Same-origin forced-download proxy URL (served by Express OR Cloudflare Pages Function).
+ * Always responds with Content-Disposition: attachment and Content-Type: application/octet-stream
+ * so Chrome/Edge save straight to the user's PC Downloads folder without opening a media player.
+ */
+export function buildForcedDownloadUrl(url: string, filename: string): string {
+  const safeName = sanitizeDownloadFilename(filename, 'video.mp4');
+  return `/api/download?url=${encodeURIComponent(url)}&filename=${encodeURIComponent(safeName)}`;
 }
 
+// Backwards-compatible alias
+export const buildProxyDownloadUrl = buildForcedDownloadUrl;
+
 /**
- * Triggers a genuine browser file save using a hidden <a download="filename.ext"> element.
- * Keeps `target="_blank"` off by default so Windows/Chrome/Edge save straight to the
- * Downloads folder instead of opening a new tab.
+ * Triggers a genuine hidden <a download="filename.ext"> file save.
+ * NEVER sets target="_blank" so it never opens a new tab or inline media player.
  */
-export function triggerAnchorDownload(
-  href: string,
-  filename: string,
-  openInNewTab = false
-): void {
-  const safeName = sanitizeDownloadFilename(filename);
+export function triggerAnchorDownload(href: string, filename: string): void {
+  const safeName = sanitizeDownloadFilename(filename, 'video.mp4');
   const a = document.createElement('a');
   a.href = href;
   a.download = safeName;
-  if (openInNewTab) {
-    a.target = '_blank';
-    a.rel = 'noopener noreferrer';
-  }
   a.style.display = 'none';
   document.body.appendChild(a);
   a.click();
@@ -89,11 +101,11 @@ async function fetchAsBlobAndDownload(
     return null;
   }
 
-  // If the file is very large (>300 MB), stream straight to Downloads instead of buffering RAM
+  // If the file is very large (>300 MB), stream straight via attachment URL instead of buffering RAM
   const cl = Number(res.headers.get('content-length') || 0);
   if (cl > MAX_BLOB_BYTES && (isSameOriginUrl(url) || isPcEngineDownloadUrl(url))) {
     await res.body?.cancel().catch(() => {});
-    triggerAnchorDownload(url, safeName, false);
+    triggerAnchorDownload(url, safeName);
     return 'stream';
   }
 
@@ -102,7 +114,6 @@ async function fetchAsBlobAndDownload(
     return null;
   }
 
-  // Double-check we didn't receive a tiny JSON error body disguised as a download
   if (ct.includes('application/json') && blob.size < 4096 && !/\.json$/i.test(safeName)) {
     return null;
   }
@@ -112,34 +123,30 @@ async function fetchAsBlobAndDownload(
 
   const blobUrl = URL.createObjectURL(blob);
   savedBlobCache.set(jobId, blobUrl);
-  triggerAnchorDownload(blobUrl, safeName, false);
+  triggerAnchorDownload(blobUrl, safeName);
   return 'blob';
 }
 
 export interface SaveJobOptions {
   blobUrlOverride?: string;
   backendAvailable?: boolean;
-  /** When false (auto-completion), never pop open a fallback browser tab. */
-  allowTabFallback?: boolean;
 }
 
 /**
- * Forces a real browser file download using Blob + URL.createObjectURL + <a download="filename.ext">
- * so every completed video, audio, image, or file actually downloads into the user's
- * PC Downloads folder.
+ * IDM-style file saver: ALWAYS downloads directly to the user's PC Downloads folder
+ * via Blob + URL.createObjectURL + hidden <a download> OR forced-attachment /api/download proxy.
+ * NEVER opens a new tab or in-browser media player.
  */
 export async function saveJobToDevice(
   job: DownloadJob,
   options: SaveJobOptions = {}
-): Promise<'blob' | 'server' | 'stream' | 'opened'> {
-  const safeName = sanitizeDownloadFilename(job.filename, `${job.title || 'video'}.${job.container || 'mp4'}`);
+): Promise<'blob' | 'server' | 'stream'> {
+  const safeName = ensureExtension(job.filename || job.title || 'video', job.category, job.container);
   const cachedOrLiveBlob = options.blobUrlOverride || job.blobUrl || savedBlobCache.get(job.id);
-  const backendAvailable = options.backendAvailable ?? true;
-  const allowTabFallback = options.allowTabFallback ?? true;
 
-  // 1. Instant save from live in-memory Blob URL (Turbo downloader / previous click)
+  // 1. Instant save from live in-memory Blob URL
   if (cachedOrLiveBlob) {
-    triggerAnchorDownload(cachedOrLiveBlob, safeName, false);
+    triggerAnchorDownload(cachedOrLiveBlob, safeName);
     return 'blob';
   }
 
@@ -151,16 +158,15 @@ export async function saveJobToDevice(
     candidates.push(`/api/downloads/${encodeURIComponent(job.id)}/file`);
   }
 
-  // 3. Direct URL / PC Local Engine stream
+  // 3. Same-origin / PC Local Engine stream first, then forced-attachment /api/download proxy
   if (directTarget) {
-    candidates.push(directTarget);
-    // 4. Same-origin download proxy fallback (bypasses CORS blocks on social media CDNs)
-    if (
-      backendAvailable &&
-      !isSameOriginUrl(directTarget) &&
-      !isPcEngineDownloadUrl(directTarget)
-    ) {
-      candidates.push(buildProxyDownloadUrl(directTarget, safeName));
+    if (isPcEngineDownloadUrl(directTarget) || isSameOriginUrl(directTarget)) {
+      candidates.push(directTarget);
+    } else {
+      // Try /api/download (Express or Cloudflare Worker) FIRST so Content-Disposition: attachment
+      // and Content-Type: application/octet-stream are guaranteed with zero CORS/player issues.
+      candidates.push(buildForcedDownloadUrl(directTarget, safeName));
+      candidates.push(directTarget);
     }
   }
 
@@ -171,31 +177,26 @@ export async function saveJobToDevice(
         return outcome;
       }
     } catch {
-      // Try next candidate URL (e.g., CORS blocked direct CDN -> fall back to /api/proxy-download)
+      // Try next candidate
     }
   }
 
-  // 5. Same-origin / PC Local Engine attachment fallback (when fetch failed transiently)
+  // 4. Same-origin / PC Local Engine forced-attachment fallback (never opens a new tab)
   if (!job.localOnly) {
-    const serverFileUrl = `/api/downloads/${encodeURIComponent(job.id)}/file`;
-    triggerAnchorDownload(serverFileUrl, safeName, false);
+    triggerAnchorDownload(`/api/downloads/${encodeURIComponent(job.id)}/file`, safeName);
     return 'server';
   }
 
   if (directTarget && (isPcEngineDownloadUrl(directTarget) || isSameOriginUrl(directTarget))) {
-    triggerAnchorDownload(directTarget, safeName, false);
+    triggerAnchorDownload(directTarget, safeName);
     return 'stream';
   }
 
-  if (directTarget && backendAvailable) {
-    triggerAnchorDownload(buildProxyDownloadUrl(directTarget, safeName), safeName, false);
+  if (directTarget) {
+    // Still route through /api/download with hidden <a download> — NEVER target="_blank"
+    triggerAnchorDownload(buildForcedDownloadUrl(directTarget, safeName), safeName);
     return 'stream';
   }
 
-  if (directTarget && allowTabFallback) {
-    triggerAnchorDownload(directTarget, safeName, true);
-    return 'opened';
-  }
-
-  throw new Error('Could not fetch file bytes to save to your Downloads folder.');
+  throw new Error('No downloadable file URL is available for this item.');
 }

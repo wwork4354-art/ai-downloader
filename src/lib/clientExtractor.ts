@@ -1982,25 +1982,17 @@ export async function extractMediaClient(
 /**
  * Triggers a safe browser download via anchor click (avoids window.open).
  */
-export function triggerClientDownload(
-  url: string,
-  filename: string,
-  openInNewTab = false
-): void {
-  const safeName = (filename || 'salman-jatt-download')
+export function triggerClientDownload(url: string, filename: string): void {
+  const safeName = (filename || 'video.mp4')
     .replace(/[<>:"/\\|?*\x00-\x1f]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
-    .replace(/\.+$/, '') || 'salman-jatt-download';
+    .replace(/\.+$/, '') || 'video.mp4';
   const a = document.createElement('a');
   a.href = url;
   a.download = safeName;
-  if (openInNewTab) {
-    a.target = '_blank';
-    a.rel = 'noopener noreferrer';
-  }
   a.style.display = 'none';
   document.body.appendChild(a);
   a.click();
-  window.setTimeout(() => a.remove(), 1500);
+  window.setTimeout(() => a.remove(), 2000);
 }

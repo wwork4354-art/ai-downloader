@@ -279,16 +279,11 @@ export default function App() {
     if (savingJobId) return;
     setSavingJobId(job.id);
     try {
-      const mode = await saveJobToDevice(job, {
+      await saveJobToDevice(job, {
         blobUrlOverride: getTurboBlobUrl(job.id),
         backendAvailable,
-        allowTabFallback: true,
       });
-      if (mode === 'opened') {
-        showToast(`Opened ${job.filename} — press Ctrl+S if your browser did not auto-save.`);
-      } else {
-        showToast(`Saved to Downloads: ${job.filename}`);
-      }
+      showToast(`Saved to Downloads: ${job.filename}`);
     } catch (err: any) {
       showToast(err?.message || 'Could not save file to device.', 'error');
     } finally {
@@ -316,10 +311,7 @@ export default function App() {
         !autoSavedJobIdsRef.current.has(j.id)
       ) {
         autoSavedJobIdsRef.current.add(j.id);
-        void saveJobToDevice(j, {
-          backendAvailable,
-          allowTabFallback: false,
-        })
+        void saveJobToDevice(j, { backendAvailable })
           .then(() => {
             showToast(`Saved to Downloads: ${j.filename}`);
           })

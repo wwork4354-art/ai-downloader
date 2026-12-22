@@ -6,7 +6,6 @@ import {
   ChevronUp,
   Copy,
   Download,
-  ExternalLink,
   Film,
   Image as ImageIcon,
   Languages,
@@ -18,6 +17,7 @@ import {
 } from 'lucide-react';
 import type { FormatOption, MediaCategory, ProbeResult } from '../types';
 import { formatBytes, formatDuration, getPlatformMeta, thumbProxyUrl } from '../lib/format';
+import { buildForcedDownloadUrl } from '../lib/saveFile';
 import { PlatformIcon } from './PlatformIcon';
 
 interface ProbePanelProps {
@@ -543,16 +543,23 @@ function formatHeightRank(fmt: FormatOption): number {
               )}
             </div>
             <div className="flex flex-wrap items-center gap-2 shrink-0">
-              {directStreamUrl && (
+              {directStreamUrl && activeFormat && (
                 <a
-                  href={directStreamUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  title="Open or download the direct stream URL in a new tab"
+                  href={
+                    directStreamUrl.startsWith('/') ||
+                    directStreamUrl.startsWith('http://127.0.0.1:8765/stream')
+                      ? directStreamUrl
+                      : buildForcedDownloadUrl(
+                          directStreamUrl,
+                          `${(filename.trim() || probe.title).replace(/\.[a-z0-9]{2,5}$/i, '')}.${activeFormat.container || 'mp4'}`
+                        )
+                  }
+                  download={`${(filename.trim() || probe.title).replace(/\.[a-z0-9]{2,5}$/i, '')}.${activeFormat.container || 'mp4'}`}
+                  title="Force direct file download via /api/download (no new tab)"
                   className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-3 py-2 text-sm font-medium text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20 transition-colors whitespace-nowrap"
                 >
-                  <ExternalLink className="h-4 w-4" />
-                  <span>Open Stream</span>
+                  <Download className="h-4 w-4" />
+                  <span>Direct Save</span>
                 </a>
               )}
               {onOpenDub && selectedCategory !== 'image' && selectedCategory !== 'file' && (

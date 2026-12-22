@@ -957,17 +957,37 @@ async function startServer() {
     if (!job || !job.outputPath || !fs.existsSync(job.outputPath)) {
       return res.status(404).json({ error: 'Downloaded file is no longer available.' });
     }
-    const safeName = sanitizeFilename(job.filename);
-    res.download(job.outputPath, safeName);
+    const safeName = sanitizeFilename(job.filename, `${job.title || 'video'}.${job.container || 'mp4'}`);
+    const stat = fs.statSync(job.outputPath);
+    res.setHeader('Content-Type', 'application/octet-stream');
+    res.setHeader('Content-Length', String(stat.size));
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="${safeName.replace(/"/g, '')}"; filename*=UTF-8''${encodeURIComponent(safeName)}`
+    );
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'no-store');
+    const stream = fs.createReadStream(job.outputPath);
+    stream.on('error', () => {
+      if (!res.headersSent) {
+        res.status(500).json({ error: 'Failed to read downloaded file.' });
+      } else {
+        res.destroy();
+      }
+    });
+    stream.pipe(res);
   });
 
-  // Safe same-origin streaming download proxy (bypasses cross-origin CORS & forces attachment)
-  app.get('/api/proxy-download', async (req, res) => {
+  // Safe same-origin forced-download proxy (IDM-style: never plays inline, always downloads as attachment)
+  const handleForcedDownloadProxy = async (req: express.Request, res: express.Response) => {
     const rawUrl = String(req.query.url || '').trim();
     if (!rawUrl) {
       return res.status(400).json({ error: 'Missing url query parameter.' });
     }
-    const safeName = sanitizeFilename(String(req.query.filename || 'salman-jatt-video.mp4'));
+    const rawFilename = String(req.query.filename || 'video.mp4').trim();
+    const safeBase = sanitizeFilename(rawFilename, 'video.mp4');
+    const safeName = /\.[a-z0-9]{2,5}$/i.test(safeBase) ? safeBase : `${safeBase}.mp4`;
+
     const abortCtrl = new AbortController();
     req.on('close', () => {
       if (!res.writableEnded) abortCtrl.abort();
@@ -999,13 +1019,15 @@ async function startServer() {
       }
 
       res.status(response.status);
-      res.setHeader('Content-Type', response.headers.get('content-type') || 'application/octet-stream');
+      // Force application/octet-stream + attachment so Chrome saves directly to PC Downloads
+      res.setHeader('Content-Type', 'application/octet-stream');
       res.setHeader(
         'Content-Disposition',
         `attachment; filename="${safeName.replace(/"/g, '')}"; filename*=UTF-8''${encodeURIComponent(safeName)}`
       );
       res.setHeader('X-Content-Type-Options', 'nosniff');
       res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('Access-Control-Expose-Headers', 'Content-Disposition, Content-Length, Content-Range, Accept-Ranges');
 
       const cl = response.headers.get('content-length');
       if (cl) res.setHeader('Content-Length', cl);
@@ -1042,7 +1064,10 @@ async function startServer() {
       if (err?.name === 'AbortError') return;
       res.status(400).json({ error: err?.message || 'Unable to proxy download.' });
     }
-  });
+  };
+
+  app.get('/api/download', handleForcedDownloadProxy);
+  app.get('/api/proxy-download', handleForcedDownloadProxy);
 
   // Real local media converter powered by server-side FFmpeg (streaming upload)
   app.post('/api/convert', async (req, res) => {
