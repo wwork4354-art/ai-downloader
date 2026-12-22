@@ -168,7 +168,7 @@ export function InstallModal({ onClose, onOpenIntegration }: InstallModalProps) 
           {tab === 'extension' && (
             <>
               <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-                Install the floating <strong>Salman Jatt</strong> button so every YouTube song or movie (and Instagram, Facebook, Snapchat, TikTok, Reddit, X, LinkedIn videos) shows a quick 4K / 1080p / 720p / MP3 dropdown right over the player.
+                Install the floating <strong>Salman Jatt</strong> button so every YouTube song or movie shows a quick 4K / 1080p / 720p / MP3 dropdown right over the player — and clicks on any downloadable file, game, or app link (<code>.exe</code>, <code>.apk</code>, <code>.zip</code>, <code>.rar</code>, <code>.iso</code>) automatically open in Salman Jatt.
               </p>
 
               <div className="flex flex-wrap items-center gap-2">

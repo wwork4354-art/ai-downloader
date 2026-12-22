@@ -321,6 +321,50 @@ function buildContentScript(appOrigin: string): string {
       positionOverlay(activeVideo);
     }
   }, { passive: true });
+
+  // IDM-style automatic file, game & app link interception
+  const DOWNLOAD_EXT_RE = /\\.(exe|msi|apk|xapk|zip|rar|7z|iso|dmg|pkg|deb|rpm|appimage|tar|gz|bz2|xz|bin|img|pdf|docx?|xlsx?|pptx?|epub|torrent|mp4|mkv|webm|mov|avi|mp3|m4a|flac|wav)$/i;
+  let autoGrabFiles = true;
+
+  try {
+    if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
+      chrome.storage.local.get(['sjAutoGrabFiles'], (res) => {
+        if (typeof res.sjAutoGrabFiles === 'boolean') autoGrabFiles = res.sjAutoGrabFiles;
+      });
+      if (chrome.storage.onChanged) {
+        chrome.storage.onChanged.addListener((changes) => {
+          if (changes.sjAutoGrabFiles) {
+            autoGrabFiles = changes.sjAutoGrabFiles.newValue !== false;
+          }
+        });
+      }
+    }
+  } catch {}
+
+  document.addEventListener('click', (e) => {
+    if (!autoGrabFiles || e.defaultPrevented || e.button !== 0) return;
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    const target = e.target;
+    const anchor = target && target.closest ? target.closest('a[href]') : null;
+    if (!anchor) return;
+    const rawHref = anchor.getAttribute('href') || '';
+    if (!rawHref || rawHref.startsWith('#') || rawHref.startsWith('javascript:') || rawHref.startsWith('blob:') || rawHref.startsWith('data:')) return;
+    let absUrl;
+    try {
+      absUrl = new URL(rawHref, location.href);
+    } catch {
+      return;
+    }
+    if (absUrl.protocol !== 'http:' && absUrl.protocol !== 'https:') return;
+    if (absUrl.origin === APP_ORIGIN) return;
+    const pathLower = absUrl.pathname.toLowerCase();
+    const hasDownloadAttr = anchor.hasAttribute('download');
+    if (!DOWNLOAD_EXT_RE.test(pathLower) && !hasDownloadAttr) return;
+
+    e.preventDefault();
+    e.stopPropagation();
+    openInSalmanJatt(absUrl.toString(), 'file', 'file_orig');
+  }, true);
 })();
 `;
 }
@@ -340,6 +384,11 @@ chrome.runtime.onInstalled.addListener(() => {
     contexts: ['page', 'link', 'video', 'audio'],
   });
   chrome.contextMenus.create({
+    id: 'salman-jatt-file',
+    title: 'Download File / Game / App with Salman Jatt',
+    contexts: ['link'],
+  });
+  chrome.contextMenus.create({
     id: 'salman-jatt-dub',
     title: 'Listen in English / Any Language (Salman Jatt)',
     contexts: ['page', 'link', 'video', 'audio'],
@@ -349,6 +398,12 @@ chrome.runtime.onInstalled.addListener(() => {
 chrome.contextMenus.onClicked.addListener((info, tab) => {
   const raw = info.srcUrl || info.linkUrl || info.pageUrl || (tab && tab.url) || '';
   if (!/^https?:\\/\\//i.test(raw)) return;
+  if (info.menuItemId === 'salman-jatt-file') {
+    chrome.tabs.create({
+      url: APP_ORIGIN + '/?url=' + encodeURIComponent(raw) + '&mode=file&auto=1',
+    });
+    return;
+  }
   if (info.menuItemId === 'salman-jatt-dub') {
     chrome.tabs.create({
       url: APP_ORIGIN + '/?url=' + encodeURIComponent(raw) + '&mode=dub&lang=en-US&auto=1',
@@ -443,6 +498,10 @@ function buildPopupHtml(): string {
     <button id="btnImg" class="secondary" type="button">Thumbnail</button>
     <button id="btnDub" class="accent" type="button">Listen in English / Any Language</button>
   </div>
+  <label style="display:flex;align-items:center;gap:8px;margin-top:12px;padding-top:10px;border-top:1px solid #1f2937;font-size:11px;color:#cbd5e1;cursor:pointer;">
+    <input id="autoGrabToggle" type="checkbox" checked style="accent-color:#2563eb;" />
+    <span>Auto-grab file links (.exe, .apk, .zip, .rar, .iso)</span>
+  </label>
   <script src="popup.js"></script>
 </body>
 </html>
@@ -456,7 +515,17 @@ const btn4k = document.getElementById('btn4k');
 const btnMp3 = document.getElementById('btnMp3');
 const btnImg = document.getElementById('btnImg');
 const btnDub = document.getElementById('btnDub');
+const autoGrabToggle = document.getElementById('autoGrabToggle');
 let currentUrl = '';
+
+if (autoGrabToggle && chrome.storage && chrome.storage.local) {
+  chrome.storage.local.get(['sjAutoGrabFiles'], (res) => {
+    autoGrabToggle.checked = res.sjAutoGrabFiles !== false;
+  });
+  autoGrabToggle.addEventListener('change', () => {
+    chrome.storage.local.set({ sjAutoGrabFiles: autoGrabToggle.checked });
+  });
+}
 
 function send(mode, quality, lang) {
   if (!/^https?:\\/\\//i.test(currentUrl)) return;
@@ -492,10 +561,10 @@ function buildManifestJson(hasIcon: boolean): string {
   const manifest: Record<string, unknown> = {
     manifest_version: 3,
     name: 'Salman Jatt (SJ) — Video & Audio Downloader',
-    version: '1.2.0',
+    version: '1.3.0',
     description:
-      'Shows an IDM-style floating SJ Salman Jatt button over YouTube, Instagram, Facebook, Snapchat, TikTok, Reddit, X, and LinkedIn videos to download Songs (MP3), Movies (4K/1080p/720p), or listen in any language.',
-    permissions: ['contextMenus', 'activeTab', 'scripting'],
+      'IDM-style SJ Salman Jatt extension: floating video download bar + automatic interception of .exe, .apk, .zip, .rar, .iso, .dmg, .pdf, and media downloads with audio translation.',
+    permissions: ['contextMenus', 'activeTab', 'scripting', 'storage'],
     background: {
       service_worker: 'background.js',
     },
@@ -579,6 +648,8 @@ What the floating button gives you over YouTube & social videos:
 - Song / Audio (MP3 320 kbps)
 - Cover Thumbnail (Image)
 - Listen in English / Any Language (18+ dubbed audio languages)
+- Auto-intercepts downloadable files, games & apps (.exe, .msi, .apk, .zip, .rar, .7z, .iso, .dmg, .pdf)
+  Hold Ctrl/Cmd or Shift while clicking any link to bypass auto-interception.
 
 Designed, launched, and published by Salman Jatt.
 `;

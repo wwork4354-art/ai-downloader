@@ -154,6 +154,17 @@ function guessCategoryFromContentTypeOrUrl(contentType: string | null, urlStr: s
   const clean = urlStr.split('?')[0].toLowerCase();
   if (/\.(mp3|m4a|wav|flac|aac|ogg|opus)$/.test(clean)) return 'audio';
   if (/\.(jpg|jpeg|png|webp|gif|bmp|avif|svg)$/.test(clean)) return 'image';
+  if (/\.(mp4|webm|mov|m4v|mkv|avi)$/.test(clean)) return 'video';
+  if (
+    /\.(exe|msi|apk|xapk|zip|rar|7z|iso|dmg|pkg|deb|rpm|appimage|tar|gz|bz2|xz|bin|img|pdf|doc|docx|xls|xlsx|ppt|pptx|csv|txt|epub|torrent)$/.test(
+      clean
+    )
+  ) {
+    return 'file';
+  }
+  if (ct.startsWith('application/') && !ct.includes('json') && !ct.includes('html') && !ct.includes('javascript')) {
+    return 'file';
+  }
   return 'video';
 }
 
@@ -169,12 +180,20 @@ function guessContainerFromUrlOrType(contentType: string | null, urlStr: string,
   if (ct.includes('webp')) return 'webp';
   if (ct.includes('jpeg') || ct.includes('jpg')) return 'jpg';
   if (ct.includes('gif')) return 'gif';
+  if (ct.includes('android.package-archive')) return 'apk';
+  if (ct.includes('x-msdownload')) return 'exe';
+  if (ct.includes('x-apple-diskimage')) return 'dmg';
+  if (ct.includes('x-rar')) return 'rar';
+  if (ct.includes('x-7z')) return '7z';
+  if (ct.includes('zip')) return 'zip';
+  if (ct.includes('pdf')) return 'pdf';
 
-  const match = urlStr.split('?')[0].match(/\.([a-z0-9]{2,5})$/i);
+  const match = urlStr.split('?')[0].match(/\.([a-z0-9]{2,8})$/i);
   if (match) return match[1].toLowerCase();
 
   if (category === 'audio') return 'mp3';
   if (category === 'image') return 'jpg';
+  if (category === 'file') return 'bin';
   return 'mp4';
 }
 
@@ -186,6 +205,24 @@ export function buildStandardFormats(
   needsTool = false,
   thumbnailUrl?: string | null
 ): FormatOption[] {
+  if (category === 'file' && directUrl) {
+    const ext = (directContainer || 'bin').toUpperCase();
+    return [
+      {
+        id: 'file_orig',
+        label: `Direct File / App (${ext})`,
+        shortLabel: `${ext} File`,
+        category: 'file',
+        container: directContainer || 'bin',
+        resolution: 'Original',
+        sourceUrl: directUrl,
+        sizeBytes: directSize ?? null,
+        directMatch: true,
+        needsTool: false,
+      },
+    ];
+  }
+
   const videoFormats: FormatOption[] = [
     {
       id: '2160p',
@@ -570,7 +607,8 @@ async function tryRedditJson(urlStr: string): Promise<ProbeResult | null> {
       headers: { Accept: 'application/json' },
     });
     if (!response.ok) return null;
-    const data: any = await response.json();
+    const data: any = await serverSafeJson(response);
+    if (!data) return null;
     const post = data?.[0]?.data?.children?.[0]?.data;
     if (!post) return null;
 
@@ -645,7 +683,8 @@ async function tryOEmbed(platform: PlatformId, targetUrl: string): Promise<{ tit
   try {
     const { response } = await safeFetch(endpoint, { headers: { Accept: 'application/json' } }, 3, 7000);
     if (!response.ok) return null;
-    const json: any = await response.json();
+    const json: any = await serverSafeJson(response);
+    if (!json) return null;
     return {
       title: typeof json.title === 'string' ? json.title : undefined,
       author: typeof json.author_name === 'string' ? json.author_name : undefined,
@@ -656,7 +695,467 @@ async function tryOEmbed(platform: PlatformId, targetUrl: string): Promise<{ tit
   }
 }
 
-export async function probeMediaUrl(rawUrl: string): Promise<ProbeResult> {
+async function serverSafeJson(response: Response): Promise<any | null> {
+  try {
+    const text = (await response.text()).trim();
+    if (!text || /^<!doctype html|^<html[\s>]/i.test(text)) return null;
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+
+function extractYouTubeVideoId(urlStr: string): string | null {
+  try {
+    const u = new URL(urlStr);
+    const host = u.hostname.toLowerCase().replace(/^www\./, '').replace(/^m\./, '');
+    if (host === 'youtu.be') {
+      const id = u.pathname.replace(/^\//, '').split('/')[0];
+      return /^[a-zA-Z0-9_-]{11}$/.test(id) ? id : null;
+    }
+    if (host === 'youtube.com' || host === 'music.youtube.com') {
+      const v = u.searchParams.get('v');
+      if (v && /^[a-zA-Z0-9_-]{11}$/.test(v)) return v;
+      const m = u.pathname.match(/\/(?:shorts|embed|live|v)\/([a-zA-Z0-9_-]{11})/);
+      if (m) return m[1];
+    }
+  } catch {
+    // Ignore
+  }
+  return null;
+}
+
+async function tryServerTikWm(urlStr: string): Promise<ProbeResult | null> {
+  try {
+    const apiUrl = `https://www.tikwm.com/api/?url=${encodeURIComponent(urlStr)}&hd=1`;
+    const { response } = await safeFetch(apiUrl, { headers: { Accept: 'application/json' } }, 3, 9000);
+    if (!response.ok) return null;
+    const json = await serverSafeJson(response);
+    if (!json || json.code !== 0 || !json.data) return null;
+    const item = json.data;
+    const videoUrl = item.hdplay || item.play || item.wmplay;
+    const audioUrl = item.music || item.music_info?.play || null;
+    const images: string[] = Array.isArray(item.images) ? item.images.filter((s: any) => typeof s === 'string') : [];
+    if (!videoUrl && images.length === 0) return null;
+
+    const title = sanitizeFilename(item.title || 'TikTok Video');
+    const author = item.author?.nickname || item.author?.unique_id || 'TikTok';
+    const thumb = item.origin_cover || item.cover || images[0] || null;
+    const formats: FormatOption[] = [];
+
+    if (item.hdplay) {
+      formats.push({
+        id: '1080p',
+        label: 'HD No Watermark (MP4)',
+        shortLabel: 'HD MP4',
+        category: 'video',
+        container: 'mp4',
+        resolution: 'HD',
+        sourceUrl: item.hdplay,
+        sizeBytes: typeof item.hd_size === 'number' && item.hd_size > 0 ? item.hd_size : null,
+        directMatch: true,
+        needsTool: false,
+      });
+    }
+    if (item.play) {
+      formats.push({
+        id: '720p',
+        label: 'No Watermark (MP4)',
+        shortLabel: 'No-WM MP4',
+        category: 'video',
+        container: 'mp4',
+        sourceUrl: item.play,
+        sizeBytes: typeof item.size === 'number' && item.size > 0 ? item.size : null,
+        directMatch: !item.hdplay,
+        needsTool: false,
+      });
+    }
+    if (audioUrl) {
+      formats.push({
+        id: 'audio_320',
+        label: 'TikTok Sound (MP3)',
+        shortLabel: 'MP3 Audio',
+        category: 'audio',
+        container: 'mp3',
+        bitrate: '128 kbps',
+        sourceUrl: audioUrl,
+        directMatch: true,
+        needsTool: false,
+      });
+    }
+    if (thumb) {
+      formats.push({
+        id: 'image_orig',
+        label: 'Cover Thumbnail (Original)',
+        shortLabel: 'Cover IMG',
+        category: 'image',
+        container: 'jpg',
+        sourceUrl: thumb,
+        directMatch: true,
+        needsTool: false,
+      });
+    }
+    const isSlideshow = images.length > 0 && !videoUrl;
+    return {
+      url: urlStr,
+      platform: 'tiktok',
+      platformName: 'TikTok',
+      title,
+      author,
+      durationSec: typeof item.duration === 'number' ? item.duration : null,
+      thumbnailUrl: thumb,
+      category: isSlideshow ? 'image' : 'video',
+      isDirectMedia: true,
+      supportsRanges: true,
+      contentType: isSlideshow ? 'image/jpeg' : 'video/mp4',
+      contentLength: formats[0]?.sizeBytes ?? null,
+      suggestedFilename: `${title}.${isSlideshow ? 'jpg' : 'mp4'}`,
+      formats,
+      engineUsed: 'tikwm',
+      canDownloadDirectly: true,
+      note: 'Watermark-free TikTok video and audio extracted.',
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function tryServerFxTwitter(urlStr: string): Promise<ProbeResult | null> {
+  const m = urlStr.match(/(?:twitter\.com|x\.com)\/[^/]+\/status(?:es)?\/(\d+)/i);
+  if (!m) return null;
+  try {
+    const { response } = await safeFetch(
+      `https://api.fxtwitter.com/i/status/${m[1]}`,
+      { headers: { Accept: 'application/json' } },
+      3,
+      8000
+    );
+    if (!response.ok) return null;
+    const json = await serverSafeJson(response);
+    const tweet = json?.tweet;
+    if (!tweet) return null;
+    const videos: any[] = Array.isArray(tweet.media?.videos) ? tweet.media.videos : [];
+    const photos: any[] = Array.isArray(tweet.media?.photos) ? tweet.media.photos : [];
+    const rawText = typeof tweet.text === 'string' ? tweet.text.replace(/https?:\/\/\S+/g, '').trim() : '';
+    const title = sanitizeFilename(rawText || `X Post ${m[1]}`);
+    const author = tweet.author?.name ? `${tweet.author.name} (@${tweet.author.screen_name})` : 'X / Twitter';
+
+    if (videos.length > 0) {
+      const first = videos[0];
+      const thumb = first.thumbnail_url || photos[0]?.url || null;
+      const variants: any[] = Array.isArray(first.variants) ? first.variants : [];
+      const mp4s = variants
+        .filter((v) => typeof v?.url === 'string' && String(v?.content_type || '').includes('mp4'))
+        .sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0));
+      const formats: FormatOption[] = mp4s.slice(0, 4).map((v, idx) => ({
+        id: idx === 0 ? '1080p' : idx === 1 ? '720p' : `480p_${idx}`,
+        label: idx === 0 ? 'Best Quality MP4' : `MP4 Variant ${idx + 1}`,
+        shortLabel: idx === 0 ? 'Best MP4' : v.bitrate ? `${Math.round(v.bitrate / 1000)} kbps` : `MP4 ${idx + 1}`,
+        category: 'video',
+        container: 'mp4',
+        bitrate: v.bitrate ? `${Math.round(v.bitrate / 1000)} kbps` : undefined,
+        sourceUrl: v.url,
+        directMatch: idx === 0,
+        needsTool: false,
+      }));
+      if (formats.length === 0 && typeof first.url === 'string') {
+        formats.push({
+          id: '1080p',
+          label: 'Direct Video (MP4)',
+          shortLabel: 'HD MP4',
+          category: 'video',
+          container: 'mp4',
+          sourceUrl: first.url,
+          directMatch: true,
+          needsTool: false,
+        });
+      }
+      if (thumb) {
+        formats.push({
+          id: 'image_orig',
+          label: 'Video Thumbnail (JPG)',
+          shortLabel: 'Cover IMG',
+          category: 'image',
+          container: 'jpg',
+          sourceUrl: thumb,
+          directMatch: true,
+          needsTool: false,
+        });
+      }
+      if (formats.length === 0) return null;
+      return {
+        url: urlStr,
+        platform: 'twitter',
+        platformName: 'X / Twitter',
+        title,
+        author,
+        durationSec: typeof first.duration === 'number' ? first.duration : null,
+        thumbnailUrl: thumb,
+        category: 'video',
+        isDirectMedia: true,
+        supportsRanges: true,
+        contentType: 'video/mp4',
+        contentLength: null,
+        suggestedFilename: `${title}.mp4`,
+        formats,
+        engineUsed: 'fxtwitter',
+        canDownloadDirectly: true,
+        note: 'Direct MP4 video extracted from X / Twitter.',
+      };
+    }
+
+    if (photos.length > 0) {
+      return {
+        url: urlStr,
+        platform: 'twitter',
+        platformName: 'X / Twitter',
+        title,
+        author,
+        durationSec: null,
+        thumbnailUrl: photos[0].url,
+        category: 'image',
+        isDirectMedia: true,
+        supportsRanges: true,
+        contentType: 'image/jpeg',
+        contentLength: null,
+        suggestedFilename: `${title}.jpg`,
+        formats: photos.slice(0, 6).map((p, idx) => ({
+          id: `image_${idx}`,
+          label: `Post Photo #${idx + 1}`,
+          shortLabel: `Photo ${idx + 1}`,
+          category: 'image',
+          container: 'jpg',
+          sourceUrl: p.url,
+          directMatch: idx === 0,
+          needsTool: false,
+        })),
+        engineUsed: 'fxtwitter',
+        canDownloadDirectly: true,
+      };
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+async function tryServerPipedYouTube(urlStr: string): Promise<ProbeResult | null> {
+  const videoId = extractYouTubeVideoId(urlStr);
+  if (!videoId) return null;
+  try {
+    const { response } = await safeFetch(
+      `https://api.piped.private.coffee/streams/${videoId}`,
+      { headers: { Accept: 'application/json' } },
+      3,
+      9000
+    );
+    if (!response.ok) return null;
+    const d = await serverSafeJson(response);
+    if (!d || d.error) return null;
+    const videoStreams: any[] = Array.isArray(d.videoStreams) ? d.videoStreams : [];
+    const audioStreams: any[] = Array.isArray(d.audioStreams) ? d.audioStreams : [];
+    const muxed = videoStreams.filter(
+      (v) => !v.videoOnly && typeof v.url === 'string' && String(v.mimeType || '').includes('mp4')
+    );
+    const audioSorted = audioStreams
+      .filter((a) => typeof a.url === 'string')
+      .sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0));
+    if (muxed.length === 0 && audioSorted.length === 0) return null;
+
+    const title = sanitizeFilename(d.title || 'YouTube Video');
+    const thumb = `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
+    const formats: FormatOption[] = [];
+    muxed.slice(0, 5).forEach((v, idx) => {
+      formats.push({
+        id: v.quality && !formats.some((f) => f.id === String(v.quality).toLowerCase()) ? String(v.quality).toLowerCase() : `yt_${idx}`,
+        label: `MP4 Stream (${v.quality || 'Standard'})`,
+        shortLabel: `${v.quality || 'MP4'} MP4`,
+        category: 'video',
+        container: 'mp4',
+        resolution: v.quality || 'MP4',
+        sizeBytes: typeof v.contentLength === 'number' && v.contentLength > 0 ? v.contentLength : null,
+        sourceUrl: v.url,
+        directMatch: idx === 0,
+        needsTool: false,
+      });
+    });
+    audioSorted.slice(0, 2).forEach((a, idx) => {
+      const container = String(a.format || 'm4a').toLowerCase().includes('webm') ? 'webm' : 'm4a';
+      formats.push({
+        id: idx === 0 ? 'audio_m4a' : 'audio_192',
+        label: `Audio (${a.quality || 'Best'})`,
+        shortLabel: `${a.quality || 'Audio'} ${container.toUpperCase()}`,
+        category: 'audio',
+        container,
+        bitrate: a.quality || undefined,
+        sourceUrl: a.url,
+        directMatch: idx === 0,
+        needsTool: false,
+      });
+    });
+    formats.push({
+      id: 'image_orig',
+      label: 'HD Thumbnail (JPG)',
+      shortLabel: 'Cover IMG',
+      category: 'image',
+      container: 'jpg',
+      resolution: '1280×720',
+      sourceUrl: `https://i.ytimg.com/vi/${videoId}/maxresdefault.jpg`,
+      directMatch: true,
+      needsTool: false,
+    });
+
+    return {
+      url: urlStr,
+      platform: 'youtube',
+      platformName: 'YouTube',
+      title,
+      author: d.uploader || 'YouTube',
+      durationSec: typeof d.duration === 'number' && d.duration > 0 ? d.duration : null,
+      thumbnailUrl: thumb,
+      category: 'video',
+      isDirectMedia: true,
+      supportsRanges: true,
+      contentType: 'video/mp4',
+      contentLength: formats[0]?.sizeBytes ?? null,
+      suggestedFilename: `${title}.mp4`,
+      formats,
+      engineUsed: 'piped',
+      canDownloadDirectly: true,
+      note: 'Direct YouTube stream extracted via Piped fallback.',
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function tryServerCobalt(
+  urlStr: string,
+  platform: { id: PlatformId; name: string },
+  customCobaltUrl?: string
+): Promise<ProbeResult | null> {
+  const candidates: string[] = [];
+  const rawList = [
+    customCobaltUrl,
+    process.env.COBALT_API_URL,
+    'https://api.cobalt.tools/',
+    'https://cobalt-backend.canine.tools/',
+    'https://capi.3kh0.net/',
+  ];
+  for (const raw of rawList) {
+    if (!raw || !raw.trim()) continue;
+    try {
+      const valid = await validatePublicHttpUrl(raw.trim());
+      if (!valid.pathname.endsWith('/')) valid.pathname += '/';
+      const s = valid.toString();
+      if (!candidates.includes(s)) candidates.push(s);
+    } catch {
+      // Skip invalid or private URL
+    }
+  }
+
+  for (const endpoint of candidates) {
+    try {
+      const { response } = await safeFetch(
+        endpoint,
+        {
+          method: 'POST',
+          headers: {
+            Accept: 'application/json',
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            url: urlStr,
+            videoQuality: '1080',
+            audioFormat: 'mp3',
+            filenameStyle: 'pretty',
+          }),
+        },
+        2,
+        7000
+      );
+      const d = await serverSafeJson(response);
+      if (!d || d.status === 'error') continue;
+      if ((d.status === 'tunnel' || d.status === 'redirect' || d.status === 'stream') && typeof d.url === 'string' && /^https?:\/\//i.test(d.url)) {
+        const title = sanitizeFilename(
+          typeof d.filename === 'string'
+            ? d.filename.replace(/\.[a-z0-9]{2,5}$/i, '')
+            : `${platform.name} Media`
+        );
+        const container =
+          (typeof d.filename === 'string' && d.filename.match(/\.([a-z0-9]{2,5})$/i)?.[1]?.toLowerCase()) || 'mp4';
+        const category: MediaCategory = ['mp3', 'm4a', 'wav', 'ogg', 'opus'].includes(container)
+          ? 'audio'
+          : ['jpg', 'jpeg', 'png', 'webp', 'gif'].includes(container)
+          ? 'image'
+          : 'video';
+        return {
+          url: urlStr,
+          platform: platform.id,
+          platformName: platform.name,
+          title,
+          author: platform.name,
+          durationSec: null,
+          thumbnailUrl: null,
+          category,
+          isDirectMedia: true,
+          supportsRanges: true,
+          contentType: category === 'audio' ? 'audio/mpeg' : category === 'image' ? 'image/jpeg' : 'video/mp4',
+          contentLength: null,
+          suggestedFilename: `${title}.${container}`,
+          formats: buildStandardFormats(category, d.url, container, null, false, null),
+          engineUsed: 'cobalt',
+          canDownloadDirectly: true,
+          note: `Direct stream extracted via Cobalt (${new URL(endpoint).hostname}).`,
+        };
+      }
+      if (d.status === 'picker' && Array.isArray(d.picker) && d.picker.length > 0) {
+        const first = d.picker.find((p: any) => typeof p?.url === 'string');
+        if (!first) continue;
+        const isPhoto = first.type === 'photo';
+        const category: MediaCategory = isPhoto ? 'image' : 'video';
+        const container = isPhoto ? 'jpg' : 'mp4';
+        const thumb = typeof first.thumb === 'string' ? first.thumb : isPhoto ? first.url : null;
+        const title = sanitizeFilename(`${platform.name} ${isPhoto ? 'Photo' : 'Video'}`);
+        return {
+          url: urlStr,
+          platform: platform.id,
+          platformName: platform.name,
+          title,
+          author: platform.name,
+          durationSec: null,
+          thumbnailUrl: thumb,
+          category,
+          isDirectMedia: true,
+          supportsRanges: true,
+          contentType: isPhoto ? 'image/jpeg' : 'video/mp4',
+          contentLength: null,
+          suggestedFilename: `${title}.${container}`,
+          formats: d.picker
+            .filter((p: any) => typeof p?.url === 'string')
+            .slice(0, 8)
+            .map((p: any, idx: number) => ({
+              id: `picker_${idx}`,
+              label: `${p.type === 'photo' ? 'Photo' : 'Video'} #${idx + 1}`,
+              shortLabel: `${p.type === 'photo' ? 'Photo' : 'Video'} ${idx + 1}`,
+              category: p.type === 'photo' ? 'image' : 'video',
+              container: p.type === 'photo' ? 'jpg' : 'mp4',
+              sourceUrl: p.url,
+              directMatch: idx === 0,
+              needsTool: false,
+            })),
+          engineUsed: 'cobalt',
+          canDownloadDirectly: true,
+        };
+      }
+    } catch {
+      // Try next instance
+    }
+  }
+  return null;
+}
+
+export async function probeMediaUrl(rawUrl: string, customCobaltUrl?: string): Promise<ProbeResult> {
   const validUrl = await validatePublicHttpUrl(rawUrl);
   const urlStr = validUrl.toString();
   const platform = detectPlatform(urlStr);
@@ -691,7 +1190,9 @@ export async function probeMediaUrl(rawUrl: string): Promise<ProbeResult> {
     if (
       directHeadInfo &&
       directHeadInfo.contentType &&
-      /^(video|audio|image)\/|application\/octet-stream/i.test(directHeadInfo.contentType)
+      /^(video|audio|image)\/|application\/(octet-stream|zip|x-rar|x-7z|pdf|vnd\.android|x-msdownload|x-apple-diskimage|x-iso|gzip|x-tar|x-gzip|x-bzip2|x-xz|vnd\.microsoft|x-debian|x-rpm|epub)/i.test(
+        directHeadInfo.contentType
+      )
     ) {
       const cat = guessCategoryFromContentTypeOrUrl(directHeadInfo.contentType, directHeadInfo.finalUrl);
       const ext = guessContainerFromUrlOrType(directHeadInfo.contentType, directHeadInfo.finalUrl, cat);
@@ -750,6 +1251,24 @@ export async function probeMediaUrl(rawUrl: string): Promise<ProbeResult> {
   if (platform.id === 'reddit') {
     const redditResult = await tryRedditJson(urlStr);
     if (redditResult) return redditResult;
+  }
+
+  // 3b. Platform-specific public JSON extractors (TikWM, fxtwitter, Piped) + Cobalt fallback
+  if (platform.id === 'tiktok') {
+    const tikResult = await tryServerTikWm(urlStr);
+    if (tikResult) return tikResult;
+  }
+  if (platform.id === 'twitter') {
+    const fxResult = await tryServerFxTwitter(urlStr);
+    if (fxResult) return fxResult;
+  }
+  if (platform.id === 'youtube') {
+    const pipedResult = await tryServerPipedYouTube(urlStr);
+    if (pipedResult) return pipedResult;
+  }
+  if (platform.id !== 'direct') {
+    const cobaltResult = await tryServerCobalt(urlStr, platform, customCobaltUrl);
+    if (cobaltResult) return cobaltResult;
   }
 
   // 4. Official oEmbed metadata for YouTube / TikTok / X

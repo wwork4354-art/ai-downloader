@@ -661,10 +661,11 @@ async function startServer() {
   app.post('/api/probe', async (req, res) => {
     try {
       const url = String(req.body?.url || '').trim();
+      const cobaltUrl = typeof req.body?.cobaltUrl === 'string' ? req.body.cobaltUrl.trim() : undefined;
       if (!url) {
         return res.status(400).json({ error: 'Please paste a media URL first.' });
       }
-      const result = await probeMediaUrl(url);
+      const result = await probeMediaUrl(url, cobaltUrl);
       res.json(result);
     } catch (err: any) {
       res.status(400).json({ error: err?.message || 'Unable to inspect this URL.' });
@@ -760,13 +761,17 @@ async function startServer() {
 
       const detected = detectPlatform(rawUrl);
       const category: MediaCategory =
-        body.category === 'audio' || body.category === 'image' ? body.category : 'video';
-      const container = String(body.container || (category === 'audio' ? 'mp3' : category === 'image' ? 'jpg' : 'mp4'))
+        body.category === 'audio' || body.category === 'image' || body.category === 'file'
+          ? body.category
+          : 'video';
+      const defaultExt =
+        category === 'audio' ? 'mp3' : category === 'image' ? 'jpg' : category === 'file' ? 'bin' : 'mp4';
+      const container = String(body.container || defaultExt)
         .toLowerCase()
         .replace(/[^a-z0-9]/g, '')
-        .slice(0, 6) || 'mp4';
+        .slice(0, 8) || defaultExt;
 
-      const baseTitle = sanitizeFilename(body.title || body.filename || `${detected.name} Media`);
+      const baseTitle = sanitizeFilename(body.title || body.filename || `${detected.name} Download`);
       const filename = baseTitle.toLowerCase().endsWith(`.${container}`)
         ? baseTitle
         : `${baseTitle}.${container}`;

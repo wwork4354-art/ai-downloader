@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import type { DownloadJob, MediaCategory } from '../types';
 import { formatBytes } from '../lib/format';
+import { safeReadJson } from '../lib/http';
 
 interface ConverterViewProps {
   ffmpegAvailable: boolean;
@@ -18,7 +19,7 @@ interface ConverterViewProps {
 }
 
 const TARGET_PRESETS: Record<
-  MediaCategory,
+  Exclude<MediaCategory, 'file'>,
   Array<{ id: string; label: string; detail: string }>
 > = {
   video: [
@@ -48,7 +49,7 @@ export function ConverterView({
 }: ConverterViewProps) {
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [file, setFile] = useState<File | null>(null);
-  const [category, setCategory] = useState<MediaCategory>('video');
+  const [category, setCategory] = useState<Exclude<MediaCategory, 'file'>>('video');
   const [formatId, setFormatId] = useState<string>('1080p');
   const [dragging, setDragging] = useState(false);
   const [converting, setConverting] = useState(false);
@@ -88,12 +89,17 @@ export function ConverterView({
         headers: { 'Content-Type': 'application/octet-stream' },
         body: file,
       });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || 'Conversion failed.');
+      const parsed = await safeReadJson<any>(res);
+      if (!parsed.isJson) {
+        throw new Error(
+          'Server media conversion is unavailable on this static host. Run Salman Jatt PC Setup locally with FFmpeg.'
+        );
       }
-      setResultJob(data.job);
-      onJobCreated(data.job);
+      if (!res.ok || !parsed.data?.job) {
+        throw new Error(parsed.data?.error || 'Conversion failed.');
+      }
+      setResultJob(parsed.data.job);
+      onJobCreated(parsed.data.job);
     } catch (err: any) {
       setError(err?.message || 'Unable to convert this file.');
     } finally {

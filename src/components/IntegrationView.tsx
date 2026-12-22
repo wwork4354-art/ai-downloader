@@ -175,7 +175,7 @@ export function IntegrationView() {
           </div>
 
           <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-            Adds the floating <strong>Salman Jatt</strong> button right on top of YouTube songs &amp; movies (plus right-click <strong>Download with Salman Jatt</strong> and <strong>Song / Audio MP3</strong> menu items).
+            Adds the floating <strong>Salman Jatt</strong> button right on top of YouTube songs &amp; movies, auto-intercepts clickable <code>.exe</code>, <code>.apk</code>, <code>.zip</code>, <code>.rar</code>, <code>.iso</code>, <code>.dmg</code>, and <code>.pdf</code> downloads, and adds right-click <strong>Download with Salman Jatt</strong> menu items.
           </p>
 
           <ol className="space-y-1.5 text-xs text-slate-600 dark:text-slate-400 list-decimal list-inside">

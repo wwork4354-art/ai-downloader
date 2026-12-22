@@ -8,6 +8,7 @@ import {
   Image as ImageIcon,
   Languages,
   Music,
+  Package,
   Plus,
   X,
 } from 'lucide-react';
@@ -59,6 +60,7 @@ export function ProbePanel({
   const [filename, setFilename] = useState<string>(probe.title);
   const [submitting, setSubmitting] = useState(false);
   const [imgBroken, setImgBroken] = useState(false);
+  const [useDirectThumb, setUseDirectThumb] = useState(false);
   const [copiedCmd, setCopiedCmd] = useState(false);
 
   const filteredFormats = probe.formats.filter((f) => f.category === selectedCategory);
@@ -68,6 +70,7 @@ export function ProbePanel({
     setSelectedFormatId(initialQuality || '');
     setFilename(probe.title);
     setImgBroken(false);
+    setUseDirectThumb(false);
   }, [probe, initialCategory, initialQuality]);
 
   useEffect(() => {
@@ -84,7 +87,7 @@ export function ProbePanel({
     filteredFormats.find((f) => f.id === selectedFormatId) || filteredFormats[0];
 
   const meta = getPlatformMeta(probe.platform);
-  const proxiedThumb = thumbProxyUrl(probe.thumbnailUrl);
+  const proxiedThumb = useDirectThumb ? probe.thumbnailUrl : thumbProxyUrl(probe.thumbnailUrl);
   const durationLabel = formatDuration(probe.durationSec);
 
   const handleSubmit = async (startImmediately: boolean) => {
@@ -125,11 +128,14 @@ export function ProbePanel({
     }
   };
 
-  const categoryTabs: Array<{ id: MediaCategory; label: string; icon: typeof Film }> = [
-    { id: 'video', label: 'Video', icon: Film },
-    { id: 'audio', label: 'Audio', icon: Music },
-    { id: 'image', label: 'Image', icon: ImageIcon },
-  ];
+  const categoryTabs: Array<{ id: MediaCategory; label: string; icon: typeof Film }> =
+    probe.category === 'file'
+      ? [{ id: 'file', label: 'File / App', icon: Package }]
+      : [
+          { id: 'video', label: 'Video', icon: Film },
+          { id: 'audio', label: 'Audio', icon: Music },
+          { id: 'image', label: 'Image', icon: ImageIcon },
+        ];
 
   const needsToolWarning =
     activeFormat?.needsTool && !ytdlpAvailable && !activeFormat.sourceUrl;
@@ -144,16 +150,26 @@ export function ProbePanel({
               src={proxiedThumb}
               alt={probe.title}
               referrerPolicy="no-referrer"
-              onError={() => setImgBroken(true)}
+              onError={() => {
+                if (!useDirectThumb && probe.thumbnailUrl && proxiedThumb !== probe.thumbnailUrl) {
+                  setUseDirectThumb(true);
+                } else {
+                  setImgBroken(true);
+                }
+              }}
               className="h-48 md:h-full w-full object-cover"
             />
           ) : (
             <div className="flex h-48 md:h-full w-full flex-col items-center justify-center gap-2 bg-gradient-to-br from-slate-200/70 to-slate-100 dark:from-slate-800/60 dark:to-[#0B0F17] p-6 text-center">
               <span className={meta.colorClass}>
-                <PlatformIcon platform={probe.platform} className="w-9 h-9 opacity-90" />
+                {probe.category === 'file' ? (
+                  <Package className="w-10 h-10 opacity-90" />
+                ) : (
+                  <PlatformIcon platform={probe.platform} className="w-9 h-9 opacity-90" />
+                )}
               </span>
               <span className="text-xs font-medium text-slate-600 dark:text-slate-400">
-                {probe.platformName}
+                {probe.category === 'file' ? `${(activeFormat?.container || 'FILE').toUpperCase()} Package` : probe.platformName}
               </span>
             </div>
           )}
@@ -274,15 +290,14 @@ export function ProbePanel({
             })}
           </div>
 
-          {/* Engine notice if social stream needs yt-dlp */}
+          {/* Engine notice if social stream needs yt-dlp or custom Cobalt */}
           {(needsToolWarning || (probe.note && !probe.canDownloadDirectly)) && (
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-lg border border-amber-500/30 bg-amber-500/8 px-3.5 py-2.5 text-xs text-amber-800 dark:text-amber-200">
               <div className="flex items-start gap-2 min-w-0">
                 <AlertCircle className="h-4 w-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
                 <span className="leading-relaxed">
-                  {needsToolWarning
-                    ? `${probe.platformName} pages require yt-dlp on the server host for full 4K/HD stream extraction. Switch to Image above to grab the cover thumbnail now, or paste a direct MP4/MP3/image link.`
-                    : probe.note}
+                  {probe.note ||
+                    `${probe.platformName} pages require yt-dlp on the server host or a personal Cobalt API URL in Settings for full 4K/HD stream extraction. Switch to Image above to grab the cover thumbnail now, or paste a direct MP4/MP3/image link.`}
                 </span>
               </div>
               {needsToolWarning && (
@@ -316,7 +331,7 @@ export function ProbePanel({
               )}
             </div>
             <div className="flex flex-wrap items-center gap-2 shrink-0">
-              {onOpenDub && selectedCategory !== 'image' && (
+              {onOpenDub && selectedCategory !== 'image' && selectedCategory !== 'file' && (
                 <button
                   type="button"
                   onClick={() => onOpenDub(probe.url)}

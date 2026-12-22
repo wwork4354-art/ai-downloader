@@ -11,6 +11,7 @@ import {
   Layers,
   Loader2,
   Music,
+  Package,
   Pause,
   Play,
   RotateCcw,
@@ -193,7 +194,7 @@ export function QueueTable({
             No downloads in this queue yet
           </h3>
           <p className="mt-1.5 max-w-md text-sm text-slate-500 dark:text-slate-400">
-            Paste a link from YouTube, Instagram, Facebook, Snapchat, TikTok, Reddit, X, LinkedIn, or any direct MP4, MP3, or image URL above to begin.
+            Paste a link from YouTube, Instagram, Facebook, Snapchat, TikTok, Reddit, X, LinkedIn, or any direct file, game, or app URL (.exe, .apk, .zip, .rar, .iso, .dmg, .mp4, .pdf) above to begin.
           </p>
           <button
             type="button"
@@ -253,7 +254,13 @@ export function QueueTable({
               {sortedJobs.map((job) => {
                 const meta = getPlatformMeta(job.platform);
                 const CatIcon =
-                  job.category === 'audio' ? Music : job.category === 'image' ? ImageIcon : Film;
+                  job.category === 'audio'
+                    ? Music
+                    : job.category === 'image'
+                    ? ImageIcon
+                    : job.category === 'file'
+                    ? Package
+                    : Film;
                 return (
                   <tr
                     key={job.id}
@@ -390,7 +397,13 @@ export function QueueTable({
                               </button>
                             )}
                             <a
-                              href={`/api/downloads/${encodeURIComponent(job.id)}/file`}
+                              href={
+                                job.localOnly && (job.blobUrl || job.resolvedUrl)
+                                  ? job.blobUrl || job.resolvedUrl!
+                                  : `/api/downloads/${encodeURIComponent(job.id)}/file`
+                              }
+                              target={job.localOnly && !job.blobUrl ? '_blank' : undefined}
+                              rel={job.localOnly && !job.blobUrl ? 'noopener noreferrer' : undefined}
                               download={job.filename}
                               title="Save file to device"
                               className="rounded-md p-1.5 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/10 transition-colors"

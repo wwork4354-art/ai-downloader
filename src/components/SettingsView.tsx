@@ -187,6 +187,26 @@ export function SettingsView({
             </button>
           </div>
         </div>
+
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-5">
+          <div className="min-w-0">
+            <p className="text-sm font-medium text-slate-900 dark:text-slate-100">
+              Custom Cobalt API URL (optional)
+            </p>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              Used first before public fallback extractors for YouTube, TikTok, Instagram, and Facebook on static hosts.
+            </p>
+          </div>
+          <input
+            type="url"
+            value={settings.customCobaltUrl || ''}
+            onChange={(e) =>
+              onUpdateSettings({ ...settings, customCobaltUrl: e.target.value })
+            }
+            placeholder="https://your-cobalt-instance.com/"
+            className="w-full sm:w-72 shrink-0 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0B0F17] px-3 py-2 text-xs font-mono text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none"
+          />
+        </div>
       </div>
 
       {/* Host Engine Diagnostics */}

@@ -38,8 +38,48 @@ import { InstallModal } from './components/InstallModal';
 import { DubStudioView } from './components/DubStudioView';
 import { ProfileView } from './components/ProfileView';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
+import { isBackendUnavailable, safeReadJson } from './lib/http';
+import { extractMediaClient } from './lib/clientExtractor';
+import {
+  cancelTurboDownload,
+  hasActiveTurboSession,
+  pauseAllTurboDownloads,
+  pauseTurboDownload,
+  resumeAllTurboDownloads,
+  resumeTurboDownload,
+  startTurboDownload,
+} from './lib/turboDownloader';
 
 const SETTINGS_STORAGE_KEY = 'velograb.settings.v1';
+const LOCAL_JOBS_STORAGE_KEY = 'salmanjatt.localJobs.v1';
+
+function loadLocalJobs(): DownloadJob[] {
+  try {
+    const raw = localStorage.getItem(LOCAL_JOBS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    // Clear expired blob URLs and mark previously active sessions as paused after page reload
+    return parsed.map((j: DownloadJob) => ({
+      ...j,
+      blobUrl: undefined,
+      status: j.status === 'downloading' || j.status === 'probing' ? 'paused' : j.status,
+      speedBps: 0,
+      etaSec: j.status === 'completed' ? 0 : null,
+    }));
+  } catch {
+    return [];
+  }
+}
+
+function saveLocalJobs(list: DownloadJob[]): void {
+  try {
+    const sanitized = list.slice(0, 50).map(({ blobUrl: _blob, ...rest }) => rest);
+    localStorage.setItem(LOCAL_JOBS_STORAGE_KEY, JSON.stringify(sanitized));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
 
 function loadSettings(): AppSettings {
   try {
@@ -65,6 +105,8 @@ export default function App() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const [jobs, setJobs] = useState<DownloadJob[]>([]);
+  const [localJobs, setLocalJobs] = useState<DownloadJob[]>(() => loadLocalJobs());
+  const [backendAvailable, setBackendAvailable] = useState<boolean>(true);
   const [search, setSearch] = useState('');
   const [urlInput, setUrlInput] = useState('');
   const [probing, setProbing] = useState(false);
@@ -103,18 +145,33 @@ export default function App() {
     }
   }, [settings]);
 
+  useEffect(() => {
+    saveLocalJobs(localJobs);
+  }, [localJobs]);
+
   // Fetch server engine capabilities on boot
   useEffect(() => {
     fetch('/api/system')
-      .then((r) => (r.ok ? r.json() : null))
+      .then(async (r) => {
+        const parsed = await safeReadJson<SystemCapabilities>(r);
+        if (isBackendUnavailable(parsed)) {
+          setBackendAvailable(false);
+          return null;
+        }
+        setBackendAvailable(true);
+        return r.ok && parsed.isJson ? parsed.data : null;
+      })
       .then((data: SystemCapabilities | null) => {
         if (data) setCapabilities(data);
       })
-      .catch(() => {});
+      .catch(() => {
+        setBackendAvailable(false);
+      });
   }, []);
 
-  // Live SSE updates for download queue
+  // Live SSE updates for download queue (skipped when running on static hosting)
   useEffect(() => {
+    if (!backendAvailable) return;
     let es: EventSource | null = null;
     let pollTimer: number | null = null;
     let sseErrors = 0;
@@ -122,7 +179,14 @@ export default function App() {
 
     const fetchJobsFallback = () => {
       fetch('/api/downloads')
-        .then((r) => (r.ok ? r.json() : null))
+        .then(async (r) => {
+          const parsed = await safeReadJson<{ jobs?: DownloadJob[] }>(r);
+          if (isBackendUnavailable(parsed)) {
+            if (active) setBackendAvailable(false);
+            return null;
+          }
+          return r.ok && parsed.isJson ? parsed.data : null;
+        })
         .then((data) => {
           if (active && data?.jobs) setJobs(data.jobs);
         })
@@ -165,10 +229,11 @@ export default function App() {
       es?.close();
       if (pollTimer !== null) window.clearInterval(pollTimer);
     };
-  }, []);
+  }, [backendAvailable]);
 
   const handleUpdateSettings = (next: AppSettings) => {
     setSettings(next);
+    if (!backendAvailable) return;
     fetch('/api/settings', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -191,16 +256,42 @@ export default function App() {
     setProbing(true);
     setActiveView('downloads');
     try {
-      const res = await fetch('/api/probe', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ url: target }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || 'Could not inspect this URL.');
+      // Try backend /api/probe first if available
+      if (backendAvailable) {
+        try {
+          const res = await fetch('/api/probe', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              url: target,
+              cobaltUrl: settings.customCobaltUrl?.trim() || undefined,
+            }),
+          });
+          const parsed = await safeReadJson<ProbeResult & { error?: string }>(res);
+          if (parsed.isJson && parsed.data) {
+            if (!res.ok) {
+              throw new Error(parsed.data.error || 'Could not inspect this URL.');
+            }
+            setProbeResult(parsed.data);
+            return;
+          }
+          if (isBackendUnavailable(parsed)) {
+            setBackendAvailable(false);
+          }
+        } catch (err: any) {
+          // Only surface explicit backend validation errors (not empty/network/SPA fallback errors)
+          if (
+            err instanceof Error &&
+            /please enter|valid http|only http|private|local|blocked/i.test(err.message)
+          ) {
+            throw err;
+          }
+        }
       }
-      setProbeResult(data);
+
+      // Automatic client-side extraction fallback (works on Cloudflare Workers & static hosts)
+      const clientResult = await extractMediaClient(target, settings.customCobaltUrl);
+      setProbeResult(clientResult);
     } catch (err: any) {
       setProbeError(err?.message || 'Unable to inspect this URL.');
       setProbeResult(null);
@@ -239,7 +330,7 @@ export default function App() {
       return;
     }
 
-    if (paramMode === 'video' || paramMode === 'audio' || paramMode === 'image') {
+    if (paramMode === 'video' || paramMode === 'audio' || paramMode === 'image' || paramMode === 'file') {
       setPreferredCategory(paramMode);
     }
     if (paramQuality) {
@@ -285,22 +376,83 @@ export default function App() {
     ytdlpFormat?: string;
     startImmediately: boolean;
   }) => {
+    const createLocalJob = () => {
+      const now = Date.now();
+      const id = `local-${now}-${Math.random().toString(36).slice(2, 8)}`;
+      const hasUrl = Boolean(payload.resolvedUrl);
+      const localJob: DownloadJob = {
+        id,
+        url: payload.url,
+        resolvedUrl: payload.resolvedUrl,
+        filename: payload.filename,
+        title: payload.title,
+        platform: payload.platform,
+        category: payload.category,
+        formatId: payload.formatId,
+        formatLabel: payload.formatLabel,
+        container: payload.container,
+        thumbnailUrl: payload.thumbnailUrl,
+        status: !hasUrl ? 'error' : payload.startImmediately ? 'probing' : 'paused',
+        totalBytes: payload.sizeBytes || 0,
+        downloadedBytes: 0,
+        progress: 0,
+        speedBps: 0,
+        etaSec: null,
+        connections: Math.min(16, Math.max(1, payload.connections || settings.maxConnections)),
+        resumable: hasUrl,
+        segments: [],
+        speedHistory: [],
+        createdAt: now,
+        updatedAt: now,
+        completedAt: null,
+        errorMessage: hasUrl
+          ? null
+          : 'No direct stream URL extracted. Add a personal Cobalt API URL in Settings or use PC Setup (yt-dlp).',
+        engine: 'direct-http',
+        hasOutputFile: false,
+        localOnly: true,
+      };
+      setLocalJobs((prev) => [localJob, ...prev]);
+      setProbeResult(null);
+      setUrlInput('');
+      if (hasUrl && payload.startImmediately) {
+        startTurboDownload(localJob, (updated) => {
+          setLocalJobs((prev) => prev.map((j) => (j.id === updated.id ? updated : j)));
+        });
+        showToast(`Starting Turbo download: ${payload.filename}`);
+      } else if (hasUrl) {
+        showToast(`Added ${payload.filename} to queue`);
+      } else {
+        showToast(localJob.errorMessage || 'Could not extract stream URL.', 'error');
+      }
+    };
+
+    if (!backendAvailable) {
+      createLocalJob();
+      return;
+    }
+
     try {
       const res = await fetch('/api/downloads', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || 'Could not start download.');
+      const parsed = await safeReadJson<{ job?: DownloadJob; error?: string }>(res);
+      if (isBackendUnavailable(parsed)) {
+        setBackendAvailable(false);
+        createLocalJob();
+        return;
+      }
+      if (!parsed.isJson || !res.ok || !parsed.data?.job) {
+        throw new Error(parsed.data?.error || 'Could not start download.');
       }
       setProbeResult(null);
       setUrlInput('');
       showToast(
         payload.startImmediately
-          ? `Started ${data.job.filename}`
-          : `Added ${data.job.filename} to queue`
+          ? `Started ${parsed.data.job.filename}`
+          : `Added ${parsed.data.job.filename} to queue`
       );
     } catch (err: any) {
       showToast(err?.message || 'Failed to add download.', 'error');
@@ -320,20 +472,70 @@ export default function App() {
     let added = 0;
     for (const u of urls) {
       try {
-        const res = await fetch('/api/downloads', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            url: u,
-            category: options.category,
-            formatId: options.formatId,
-            formatLabel: options.formatLabel,
-            container: options.container,
-            connections: options.connections,
-            startImmediately: true,
-          }),
-        });
-        if (res.ok) added++;
+        if (backendAvailable) {
+          const res = await fetch('/api/downloads', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              url: u,
+              category: options.category,
+              formatId: options.formatId,
+              formatLabel: options.formatLabel,
+              container: options.container,
+              connections: options.connections,
+              startImmediately: true,
+            }),
+          });
+          const parsed = await safeReadJson(res);
+          if (parsed.isJson && res.ok) {
+            added++;
+            continue;
+          }
+          if (isBackendUnavailable(parsed)) {
+            setBackendAvailable(false);
+          } else {
+            continue;
+          }
+        }
+        const probed = await extractMediaClient(u, settings.customCobaltUrl);
+        const matchFmt =
+          probed.formats.find((f) => f.category === options.category && f.directMatch) ||
+          probed.formats.find((f) => f.category === options.category && f.sourceUrl) ||
+          probed.formats.find((f) => f.sourceUrl);
+        const resolvedUrl = matchFmt?.sourceUrl || (probed.isDirectMedia ? probed.url : null);
+        const now = Date.now();
+        const localJob: DownloadJob = {
+          id: `local-${now}-${Math.random().toString(36).slice(2, 8)}`,
+          url: u,
+          resolvedUrl,
+          filename: `${probed.title}.${matchFmt?.container || options.container}`,
+          title: probed.title,
+          platform: probed.platform,
+          category: matchFmt?.category || options.category,
+          formatId: matchFmt?.id || options.formatId,
+          formatLabel: matchFmt?.shortLabel || options.formatLabel,
+          container: matchFmt?.container || options.container,
+          thumbnailUrl: probed.thumbnailUrl,
+          status: resolvedUrl ? 'completed' : 'error',
+          totalBytes: matchFmt?.sizeBytes || probed.contentLength || 0,
+          downloadedBytes: resolvedUrl ? matchFmt?.sizeBytes || probed.contentLength || 0 : 0,
+          progress: resolvedUrl ? 100 : 0,
+          speedBps: 0,
+          etaSec: resolvedUrl ? 0 : null,
+          connections: 1,
+          resumable: false,
+          segments: [],
+          speedHistory: [],
+          createdAt: now,
+          updatedAt: now,
+          completedAt: resolvedUrl ? now : null,
+          errorMessage: resolvedUrl ? null : 'No direct stream URL extracted.',
+          engine: 'direct-http',
+          hasOutputFile: Boolean(resolvedUrl),
+          localOnly: true,
+        };
+        setLocalJobs((prev) => [localJob, ...prev]);
+        if (resolvedUrl) added++;
       } catch {
         // Continue queuing valid entries
       }
@@ -342,20 +544,83 @@ export default function App() {
   };
 
   const callAction = async (path: string, method: 'POST' | 'DELETE' = 'POST') => {
+    if (path.includes('local-')) {
+      const parts = path.split('/').filter(Boolean);
+      if (method === 'DELETE') {
+        const id = decodeURIComponent(parts[parts.length - 1] || '');
+        cancelTurboDownload(id);
+        setLocalJobs((prev) => prev.filter((j) => j.id !== id));
+        return;
+      }
+      const action = parts[parts.length - 1];
+      const id = decodeURIComponent(parts[parts.length - 2] || '');
+      if (action === 'pause') {
+        if (!pauseTurboDownload(id)) {
+          setLocalJobs((prev) =>
+            prev.map((j) => (j.id === id ? { ...j, status: 'paused', speedBps: 0, etaSec: null } : j))
+          );
+        }
+        return;
+      }
+      if (action === 'resume' || action === 'retry') {
+        if (hasActiveTurboSession(id)) {
+          resumeTurboDownload(id);
+        } else {
+          const target = localJobs.find((j) => j.id === id);
+          if (target && (target.resolvedUrl || target.url)) {
+            startTurboDownload(
+              { ...target, status: 'probing', errorMessage: null },
+              (updated) => {
+                setLocalJobs((prev) => prev.map((j) => (j.id === updated.id ? updated : j)));
+              }
+            );
+          }
+        }
+        return;
+      }
+      return;
+    }
+    if (path.endsWith('/pause-all')) {
+      pauseAllTurboDownloads();
+      if (!backendAvailable) return;
+    }
+    if (path.endsWith('/resume-all')) {
+      resumeAllTurboDownloads();
+      if (!backendAvailable) return;
+    }
+    if (path.endsWith('/clear-completed')) {
+      setLocalJobs((prev) => {
+        prev.filter((j) => j.status === 'completed').forEach((j) => cancelTurboDownload(j.id));
+        return prev.filter((j) => j.status !== 'completed');
+      });
+      if (!backendAvailable) return;
+    }
+    if (!backendAvailable) return;
     try {
-      await fetch(path, { method });
+      const res = await fetch(path, { method });
+      const parsed = await safeReadJson(res);
+      if (isBackendUnavailable(parsed)) {
+        setBackendAvailable(false);
+      }
     } catch {
       showToast('Action failed. Check server connection.', 'error');
     }
   };
 
+  const allJobs = useMemo(() => {
+    const merged = [...localJobs, ...jobs];
+    merged.sort((a, b) => b.createdAt - a.createdAt);
+    return merged;
+  }, [jobs, localJobs]);
+
   const filteredJobs = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return jobs.filter((job) => {
+    return allJobs.filter((job) => {
       if (platformFilter !== 'all' && job.platform !== platformFilter) return false;
       if (queueFilter === 'video' && job.category !== 'video') return false;
       if (queueFilter === 'audio' && job.category !== 'audio') return false;
       if (queueFilter === 'image' && job.category !== 'image') return false;
+      if (queueFilter === 'file' && job.category !== 'file') return false;
       if (
         queueFilter === 'active' &&
         job.status !== 'downloading' &&
@@ -383,14 +648,14 @@ export default function App() {
       }
       return true;
     });
-  }, [jobs, queueFilter, platformFilter, search]);
+  }, [allJobs, queueFilter, platformFilter, search]);
 
   const stats = useMemo(() => {
     let totalSpeed = 0;
     let activeCount = 0;
     let completedCount = 0;
     let totalBytesDownloaded = 0;
-    for (const j of jobs) {
+    for (const j of allJobs) {
       if (j.status === 'downloading') {
         totalSpeed += j.speedBps;
         activeCount++;
@@ -401,15 +666,16 @@ export default function App() {
       totalBytesDownloaded += j.downloadedBytes;
     }
     return { totalSpeed, activeCount, completedCount, totalBytesDownloaded };
-  }, [jobs]);
+  }, [allJobs]);
 
-  const inspectedJob = inspectedJobId ? jobs.find((j) => j.id === inspectedJobId) || null : null;
+  const inspectedJob = inspectedJobId ? allJobs.find((j) => j.id === inspectedJobId) || null : null;
 
   const filterLabels: Record<QueueFilter, string> = {
     all: 'All Downloads',
     video: 'Video',
     audio: 'Audio',
     image: 'Images',
+    file: 'Files & Apps',
     active: 'Active Transfers',
     completed: 'Completed',
     paused: 'Paused & Queue',
@@ -439,7 +705,7 @@ export default function App() {
         onSelectFilter={setQueueFilter}
         platformFilter={platformFilter}
         onSelectPlatform={setPlatformFilter}
-        jobs={jobs}
+        jobs={allJobs}
         mobileOpen={mobileMenuOpen}
         onCloseMobile={() => setMobileMenuOpen(false)}
       />
@@ -528,7 +794,7 @@ export default function App() {
                           void runProbeUrl(pasted);
                         }
                       }}
-                      placeholder="Paste YouTube, Instagram, Facebook, Snapchat, TikTok, Reddit, X, LinkedIn, or direct URL…"
+                      placeholder="Paste YouTube, TikTok, Instagram, or any direct .exe, .apk, .zip, .rar, .iso, .mp4, .pdf link…"
                       className="w-full min-w-0 bg-transparent py-2 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none"
                     />
                     <button

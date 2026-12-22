@@ -336,7 +336,13 @@ export function InspectorModal({
                   </button>
                 )}
                 <a
-                  href={`/api/downloads/${encodeURIComponent(job.id)}/file`}
+                  href={
+                    job.localOnly && (job.blobUrl || job.resolvedUrl)
+                      ? job.blobUrl || job.resolvedUrl!
+                      : `/api/downloads/${encodeURIComponent(job.id)}/file`
+                  }
+                  target={job.localOnly && !job.blobUrl ? '_blank' : undefined}
+                  rel={job.localOnly && !job.blobUrl ? 'noopener noreferrer' : undefined}
                   download={job.filename}
                   className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-emerald-700 transition-colors"
                 >

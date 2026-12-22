@@ -9,7 +9,7 @@ export type PlatformId =
   | 'linkedin'
   | 'direct';
 
-export type MediaCategory = 'video' | 'audio' | 'image';
+export type MediaCategory = 'video' | 'audio' | 'image' | 'file';
 
 export type DownloadStatus =
   | 'queued'
@@ -66,7 +66,18 @@ export interface ProbeResult {
   contentLength: number | null;
   suggestedFilename: string;
   formats: FormatOption[];
-  engineUsed: 'yt-dlp' | 'reddit-json' | 'direct-http' | 'oembed' | 'opengraph' | 'fallback';
+  engineUsed:
+    | 'yt-dlp'
+    | 'reddit-json'
+    | 'direct-http'
+    | 'oembed'
+    | 'opengraph'
+    | 'cobalt'
+    | 'tikwm'
+    | 'fxtwitter'
+    | 'piped'
+    | 'client'
+    | 'fallback';
   note?: string;
   canDownloadDirectly: boolean;
 }
@@ -113,6 +124,9 @@ export interface DownloadJob {
   errorMessage: string | null;
   engine: 'direct-http' | 'yt-dlp' | 'ffmpeg-convert';
   hasOutputFile: boolean;
+  localOnly?: boolean;
+  blobUrl?: string;
+  mimeType?: string;
 }
 
 export interface SystemCapabilities {
@@ -143,6 +157,7 @@ export interface AppSettings {
   defaultImageQuality: QualityPresetId;
   autoStartDownload: boolean;
   autoFetchOnPaste: boolean;
+  customCobaltUrl?: string;
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -156,6 +171,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   defaultImageQuality: 'image_orig',
   autoStartDownload: true,
   autoFetchOnPaste: true,
+  customCobaltUrl: '',
 };
 
 export interface DubLanguageOption {

@@ -6,6 +6,7 @@ import {
   Languages,
   Layers,
   Music,
+  Package,
   PauseCircle,
   Puzzle,
   Settings,
@@ -18,7 +19,7 @@ import { PLATFORM_LIST, getPlatformMeta } from '../lib/format';
 import { PlatformIcon } from './PlatformIcon';
 
 export type ActiveView = 'downloads' | 'dub' | 'integration' | 'converter' | 'settings' | 'profile';
-export type QueueFilter = 'all' | 'video' | 'audio' | 'image' | 'active' | 'completed' | 'paused';
+export type QueueFilter = 'all' | 'video' | 'audio' | 'image' | 'file' | 'active' | 'completed' | 'paused';
 
 interface SidebarProps {
   activeView: ActiveView;
@@ -48,6 +49,7 @@ export function Sidebar({
     video: jobs.filter((j) => j.category === 'video').length,
     audio: jobs.filter((j) => j.category === 'audio').length,
     image: jobs.filter((j) => j.category === 'image').length,
+    file: jobs.filter((j) => j.category === 'file').length,
     active: jobs.filter((j) => j.status === 'downloading' || j.status === 'probing' || j.status === 'merging').length,
     completed: jobs.filter((j) => j.status === 'completed').length,
     paused: jobs.filter((j) => j.status === 'paused' || j.status === 'queued' || j.status === 'error').length,
@@ -58,6 +60,7 @@ export function Sidebar({
     { id: 'video', label: 'Video', icon: Film, count: counts.video },
     { id: 'audio', label: 'Audio', icon: Music, count: counts.audio },
     { id: 'image', label: 'Images', icon: ImageIcon, count: counts.image },
+    { id: 'file', label: 'Files & Apps', icon: Package, count: counts.file },
     { id: 'active', label: 'Active', icon: Activity, count: counts.active },
     { id: 'completed', label: 'Completed', icon: CheckCircle2, count: counts.completed },
     { id: 'paused', label: 'Paused & Queue', icon: PauseCircle, count: counts.paused },

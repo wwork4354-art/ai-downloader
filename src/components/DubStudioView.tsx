@@ -23,6 +23,7 @@ import type {
   DubVoiceOption,
 } from '../types';
 import { formatBytes } from '../lib/format';
+import { safeReadJson } from '../lib/http';
 
 type DubInputMode = 'url' | 'file' | 'text';
 
@@ -85,7 +86,11 @@ export function DubStudioView({
 
   useEffect(() => {
     fetch('/api/dub/options')
-      .then((r) => (r.ok ? r.json() : null))
+      .then(async (r) => {
+        if (!r.ok) return null;
+        const parsed = await safeReadJson(r);
+        return parsed.isJson ? parsed.data : null;
+      })
       .then((data: DubOptionsResponse | null) => {
         if (data) setOptions(data);
       })
@@ -200,7 +205,15 @@ export function DubStudioView({
         });
       }
 
-      const data = await res.json();
+      const parsed = await safeReadJson<any>(res);
+      if (!parsed.isJson) {
+        setError({
+          message:
+            'The translation server did not return valid JSON. Make sure the backend server is running.',
+        });
+        return;
+      }
+      const data = parsed.data;
       if (!res.ok) {
         setError({
           message: data?.error || 'Could not generate translated audio.',
