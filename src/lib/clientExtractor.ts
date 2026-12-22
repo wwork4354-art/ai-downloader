@@ -1,13 +1,47 @@
 import type { FormatOption, MediaCategory, PlatformId, ProbeResult } from '../types';
 import { fetchWithTimeout, safeReadJson } from './http';
 
-const DEFAULT_COBALT_INSTANCES = [
+export const DEFAULT_COBALT_INSTANCES = [
   'https://api.cobalt.tools/',
   'https://cobalt-backend.canine.tools/',
   'https://capi.3kh0.net/',
 ];
 
-const PIPED_INSTANCES = ['https://api.piped.private.coffee'];
+const PIPED_INSTANCES = [
+  'https://api.piped.private.coffee',
+  'https://pipedapi.leptons.xyz',
+  'https://pipedapi.kavin.rocks',
+];
+
+const FALLBACK_INVIDIOUS_INSTANCES = [
+  'https://invidious.nerdvpn.de',
+  'https://invidious.tiekoetter.com',
+  'https://yt.chocolatemoo53.com',
+];
+
+const CORS_PROXIES: Array<{ name: string; build: (url: string) => string }> = [
+  { name: 'allorigins.win', build: (u) => `https://api.allorigins.win/raw?url=${encodeURIComponent(u)}` },
+  { name: 'codetabs.com', build: (u) => `https://api.codetabs.com/v1/proxy?quest=${encodeURIComponent(u)}` },
+  { name: 'corsproxy.io', build: (u) => `https://corsproxy.io/?url=${encodeURIComponent(u)}` },
+];
+
+const INVIDIOUS_CACHE_KEY = 'sj_invidious_instances_v1';
+const INVIDIOUS_CACHE_TTL_MS = 10 * 60 * 1000;
+let memoryInvidiousCache: { ts: number; hosts: string[] } | null = null;
+
+export interface CobaltTestResult {
+  ok: boolean;
+  endpoint: string;
+  host: string;
+  latencyMs: number;
+  version: string | null;
+  servicesCount: number | null;
+  authStatus: 'open' | 'auth-required' | 'unknown';
+  errorCode?: string;
+  message: string;
+  testedCount?: number;
+  onlineCount?: number;
+}
 
 interface PlatformDef {
   id: PlatformId;
@@ -256,24 +290,196 @@ function normalizeCobaltEndpoint(raw: string): string | null {
   }
 }
 
-async function tryCobaltClient(
+function safeHost(endpoint: string): string {
+  try {
+    return new URL(endpoint).hostname;
+  } catch {
+    return endpoint;
+  }
+}
+
+function buildCobaltResultFromJson(
+  d: any,
   targetUrl: string,
   platform: { id: PlatformId; name: string },
-  customCobaltUrl?: string
-): Promise<ProbeResult | null> {
-  const candidates: string[] = [];
-  if (customCobaltUrl) {
-    const norm = normalizeCobaltEndpoint(customCobaltUrl);
-    if (norm) candidates.push(norm);
-  }
-  for (const inst of DEFAULT_COBALT_INSTANCES) {
-    if (!candidates.includes(inst)) candidates.push(inst);
+  host: string,
+  attempts: string[]
+): ProbeResult | null {
+  if (!d || typeof d !== 'object' || d.status === 'error') return null;
+
+  if (
+    (d.status === 'tunnel' || d.status === 'redirect' || d.status === 'stream') &&
+    typeof d.url === 'string' &&
+    /^https?:\/\//i.test(d.url)
+  ) {
+    const title = cleanFilename(
+      typeof d.filename === 'string'
+        ? d.filename.replace(/\.[a-z0-9]{2,5}$/i, '')
+        : `${platform.name} Media`
+    );
+    const extGuess =
+      typeof d.filename === 'string'
+        ? d.filename.match(/\.([a-z0-9]{2,5})$/i)?.[1]?.toLowerCase()
+        : null;
+    const container = extGuess || 'mp4';
+    const category: MediaCategory = ['mp3', 'm4a', 'wav', 'ogg', 'opus'].includes(container)
+      ? 'audio'
+      : ['jpg', 'jpeg', 'png', 'webp', 'gif'].includes(container)
+      ? 'image'
+      : 'video';
+
+    return {
+      url: targetUrl,
+      platform: platform.id,
+      platformName: platform.name,
+      title,
+      author: platform.name,
+      durationSec: null,
+      thumbnailUrl: null,
+      category,
+      isDirectMedia: true,
+      supportsRanges: true,
+      contentType:
+        category === 'audio' ? 'audio/mpeg' : category === 'image' ? 'image/jpeg' : 'video/mp4',
+      contentLength: null,
+      suggestedFilename: `${title}.${container}`,
+      formats: buildFallbackFormats(
+        category,
+        d.url,
+        container,
+        null,
+        null,
+        category === 'audio' ? d.url : null
+      ),
+      engineUsed: 'cobalt',
+      serverUsed: host,
+      extractionTrace: [...attempts],
+      canDownloadDirectly: true,
+      note: `Direct stream extracted via ${host}.`,
+    };
   }
 
-  for (const endpoint of candidates) {
-    try {
-      const res = await fetchWithTimeout(
-        endpoint,
+  if (d.status === 'picker' && Array.isArray(d.picker) && d.picker.length > 0) {
+    const firstVideo = d.picker.find((p: any) => p.type === 'video' && typeof p.url === 'string');
+    const firstPhoto = d.picker.find((p: any) => p.type === 'photo' && typeof p.url === 'string');
+    const chosen = firstVideo || firstPhoto || d.picker[0];
+    if (!chosen || typeof chosen.url !== 'string') return null;
+
+    const isPhoto = chosen.type === 'photo';
+    const category: MediaCategory = isPhoto ? 'image' : 'video';
+    const container = isPhoto ? 'jpg' : 'mp4';
+    const thumb = typeof chosen.thumb === 'string' ? chosen.thumb : isPhoto ? chosen.url : null;
+    const audioUrl = typeof d.audio === 'string' ? d.audio : null;
+    const title = cleanFilename(`${platform.name} ${isPhoto ? 'Photo' : 'Video'}`);
+
+    const pickerFormats: FormatOption[] = d.picker
+      .filter((item: any) => typeof item?.url === 'string')
+      .slice(0, 8)
+      .map((item: any, idx: number) => ({
+        id: `picker_${idx}`,
+        label: `${item.type === 'photo' ? 'Photo' : 'Video'} #${idx + 1}`,
+        shortLabel: `${item.type === 'photo' ? 'Photo' : 'Video'} ${idx + 1}`,
+        category: item.type === 'photo' ? 'image' : 'video',
+        container: item.type === 'photo' ? 'jpg' : 'mp4',
+        sourceUrl: item.url,
+        directMatch: idx === 0,
+        needsTool: false,
+      }));
+
+    if (audioUrl) {
+      pickerFormats.push({
+        id: 'audio_320',
+        label: 'Audio Track (MP3)',
+        shortLabel: 'MP3 Audio',
+        category: 'audio',
+        container: 'mp3',
+        bitrate: '320 kbps',
+        sourceUrl: audioUrl,
+        directMatch: true,
+        needsTool: false,
+      });
+    }
+
+    return {
+      url: targetUrl,
+      platform: platform.id,
+      platformName: platform.name,
+      title,
+      author: platform.name,
+      durationSec: null,
+      thumbnailUrl: thumb,
+      category,
+      isDirectMedia: true,
+      supportsRanges: true,
+      contentType: isPhoto ? 'image/jpeg' : 'video/mp4',
+      contentLength: null,
+      suggestedFilename: `${title}.${container}`,
+      formats:
+        pickerFormats.length > 0
+          ? pickerFormats
+          : buildFallbackFormats(category, chosen.url, container, null, thumb, audioUrl),
+      engineUsed: 'cobalt',
+      serverUsed: host,
+      extractionTrace: [...attempts],
+      canDownloadDirectly: true,
+      note: `Extracted ${d.picker.length} media item${d.picker.length === 1 ? '' : 's'} via ${host}.`,
+    };
+  }
+
+  return null;
+}
+
+async function trySingleCobaltEndpoint(
+  endpoint: string,
+  targetUrl: string,
+  platform: { id: PlatformId; name: string },
+  attempts: string[],
+  allowLegacyV7: boolean
+): Promise<ProbeResult | null> {
+  const host = safeHost(endpoint);
+  try {
+    const res = await fetchWithTimeout(
+      endpoint,
+      {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          url: targetUrl,
+          videoQuality: '1080',
+          audioFormat: 'mp3',
+          filenameStyle: 'pretty',
+        }),
+      },
+      6500
+    );
+
+    const parsed = await safeReadJson<any>(res);
+    if (parsed.isJson && parsed.data) {
+      const code = typeof parsed.data.error?.code === 'string' ? parsed.data.error.code : '';
+      if (parsed.data.status === 'error') {
+        if (/auth|jwt|turnstile|api_key/i.test(code)) {
+          attempts.push(`${host}: auth required`);
+        } else {
+          attempts.push(`${host}: ${code || 'error'}`);
+        }
+      } else {
+        const hit = buildCobaltResultFromJson(parsed.data, targetUrl, platform, host, [
+          ...attempts,
+          `${host}: connected`,
+        ]);
+        if (hit) {
+          attempts.push(`${host}: connected`);
+          return hit;
+        }
+      }
+    } else if (allowLegacyV7 && (res.status === 404 || res.status === 405)) {
+      // Legacy Cobalt v7 fallback (/api/json)
+      const legacyUrl = new URL('/api/json', endpoint).toString();
+      const legacyRes = await fetchWithTimeout(
+        legacyUrl,
         {
           method: 'POST',
           headers: {
@@ -282,120 +488,241 @@ async function tryCobaltClient(
           },
           body: JSON.stringify({
             url: targetUrl,
-            videoQuality: '1080',
-            audioFormat: 'mp3',
-            filenameStyle: 'pretty',
+            vQuality: '1080',
+            aFormat: 'mp3',
+            filenamePattern: 'pretty',
           }),
         },
-        7000
+        6000
       );
-
-      const parsed = await safeReadJson<any>(res);
-      if (!parsed.isJson || !parsed.data) continue;
-      const d = parsed.data;
-      if (d.status === 'error') continue;
-
-      if ((d.status === 'tunnel' || d.status === 'redirect' || d.status === 'stream') && typeof d.url === 'string' && /^https?:\/\//i.test(d.url)) {
-        const title = cleanFilename(
-          typeof d.filename === 'string'
-            ? d.filename.replace(/\.[a-z0-9]{2,5}$/i, '')
-            : `${platform.name} Media`
-        );
-        const extGuess = typeof d.filename === 'string' ? d.filename.match(/\.([a-z0-9]{2,5})$/i)?.[1]?.toLowerCase() : null;
-        const container = extGuess || 'mp4';
-        const category: MediaCategory = ['mp3', 'm4a', 'wav', 'ogg', 'opus'].includes(container)
-          ? 'audio'
-          : ['jpg', 'jpeg', 'png', 'webp', 'gif'].includes(container)
-          ? 'image'
-          : 'video';
-
-        return {
-          url: targetUrl,
-          platform: platform.id,
-          platformName: platform.name,
-          title,
-          author: platform.name,
-          durationSec: null,
-          thumbnailUrl: null,
-          category,
-          isDirectMedia: true,
-          supportsRanges: true,
-          contentType: category === 'audio' ? 'audio/mpeg' : category === 'image' ? 'image/jpeg' : 'video/mp4',
-          contentLength: null,
-          suggestedFilename: `${title}.${container}`,
-          formats: buildFallbackFormats(category, d.url, container, null, null, category === 'audio' ? d.url : null),
-          engineUsed: 'cobalt',
-          canDownloadDirectly: true,
-          note: `Direct stream extracted via Cobalt (${new URL(endpoint).hostname}).`,
-        };
-      }
-
-      if (d.status === 'picker' && Array.isArray(d.picker) && d.picker.length > 0) {
-        const firstVideo = d.picker.find((p: any) => p.type === 'video' && typeof p.url === 'string');
-        const firstPhoto = d.picker.find((p: any) => p.type === 'photo' && typeof p.url === 'string');
-        const chosen = firstVideo || firstPhoto || d.picker[0];
-        if (!chosen || typeof chosen.url !== 'string') continue;
-
-        const isPhoto = chosen.type === 'photo';
-        const category: MediaCategory = isPhoto ? 'image' : 'video';
-        const container = isPhoto ? 'jpg' : 'mp4';
-        const thumb = typeof chosen.thumb === 'string' ? chosen.thumb : isPhoto ? chosen.url : null;
-        const audioUrl = typeof d.audio === 'string' ? d.audio : null;
-        const title = cleanFilename(`${platform.name} ${isPhoto ? 'Photo' : 'Video'}`);
-
-        const pickerFormats: FormatOption[] = d.picker
-          .filter((item: any) => typeof item?.url === 'string')
-          .slice(0, 8)
-          .map((item: any, idx: number) => ({
-            id: `picker_${idx}`,
-            label: `${item.type === 'photo' ? 'Photo' : 'Video'} #${idx + 1}`,
-            shortLabel: `${item.type === 'photo' ? 'Photo' : 'Video'} ${idx + 1}`,
-            category: item.type === 'photo' ? 'image' : 'video',
-            container: item.type === 'photo' ? 'jpg' : 'mp4',
-            sourceUrl: item.url,
-            directMatch: idx === 0,
-            needsTool: false,
-          }));
-
-        if (audioUrl) {
-          pickerFormats.push({
-            id: 'audio_320',
-            label: 'Audio Track (MP3)',
-            shortLabel: 'MP3 Audio',
-            category: 'audio',
-            container: 'mp3',
-            bitrate: '320 kbps',
-            sourceUrl: audioUrl,
-            directMatch: true,
-            needsTool: false,
-          });
+      const legacyParsed = await safeReadJson<any>(legacyRes);
+      if (legacyParsed.isJson && legacyParsed.data) {
+        const hit = buildCobaltResultFromJson(legacyParsed.data, targetUrl, platform, `${host} (v7)`, [
+          ...attempts,
+          `${host} (v7): connected`,
+        ]);
+        if (hit) {
+          attempts.push(`${host} (v7): connected`);
+          return hit;
         }
-
-        return {
-          url: targetUrl,
-          platform: platform.id,
-          platformName: platform.name,
-          title,
-          author: platform.name,
-          durationSec: null,
-          thumbnailUrl: thumb,
-          category,
-          isDirectMedia: true,
-          supportsRanges: true,
-          contentType: isPhoto ? 'image/jpeg' : 'video/mp4',
-          contentLength: null,
-          suggestedFilename: `${title}.${container}`,
-          formats: pickerFormats.length > 0 ? pickerFormats : buildFallbackFormats(category, chosen.url, container, null, thumb, audioUrl),
-          engineUsed: 'cobalt',
-          canDownloadDirectly: true,
-          note: `Extracted ${d.picker.length} media item${d.picker.length === 1 ? '' : 's'} via Cobalt (${new URL(endpoint).hostname}).`,
-        };
       }
-    } catch {
-      // Try next Cobalt instance
+      attempts.push(`${host}: HTTP ${res.status}`);
+    } else {
+      attempts.push(`${host}: HTTP ${res.status}`);
     }
+  } catch {
+    attempts.push(`${host}: unreachable`);
   }
   return null;
+}
+
+async function tryCobaltClient(
+  targetUrl: string,
+  platform: { id: PlatformId; name: string },
+  customCobaltUrl: string | undefined,
+  attempts: string[]
+): Promise<ProbeResult | null> {
+  const customNorm = customCobaltUrl ? normalizeCobaltEndpoint(customCobaltUrl) : null;
+  const candidates: Array<{ url: string; allowV7: boolean }> = [];
+  if (customNorm) {
+    candidates.push({ url: customNorm, allowV7: true });
+  }
+  for (const inst of DEFAULT_COBALT_INSTANCES) {
+    if (!candidates.some((c) => c.url === inst)) {
+      candidates.push({ url: inst, allowV7: false });
+    }
+  }
+
+  for (const candidate of candidates) {
+    const hit = await trySingleCobaltEndpoint(
+      candidate.url,
+      targetUrl,
+      platform,
+      attempts,
+      candidate.allowV7
+    );
+    if (hit) return hit;
+  }
+  return null;
+}
+
+async function probeSingleCobaltServer(endpoint: string): Promise<CobaltTestResult> {
+  const host = safeHost(endpoint);
+  const started = performance.now();
+  let version: string | null = null;
+  let servicesCount: number | null = null;
+  let hasTurnstile = false;
+
+  try {
+    const infoRes = await fetchWithTimeout(endpoint, { method: 'GET' }, 6000);
+    const latencyMs = Math.max(1, Math.round(performance.now() - started));
+    const infoParsed = await safeReadJson<any>(infoRes);
+
+    if (!infoParsed.isJson || !infoParsed.data) {
+      return {
+        ok: false,
+        endpoint,
+        host,
+        latencyMs,
+        version: null,
+        servicesCount: null,
+        authStatus: 'unknown',
+        message: `Reached ${host}, but it returned HTTP ${infoRes.status} (non-JSON response).`,
+      };
+    }
+
+    const info = infoParsed.data;
+    version = typeof info.cobalt?.version === 'string' ? info.cobalt.version : typeof info.version === 'string' ? info.version : null;
+    servicesCount = Array.isArray(info.cobalt?.services)
+      ? info.cobalt.services.length
+      : Array.isArray(info.services)
+      ? info.services.length
+      : null;
+    hasTurnstile = Boolean(info.cobalt?.turnstileSitekey || info.turnstileSitekey);
+
+    // Lightweight POST probe to confirm whether unauthenticated downloads work
+    let authStatus: CobaltTestResult['authStatus'] = hasTurnstile ? 'auth-required' : 'unknown';
+    let errorCode: string | undefined;
+
+    if (!hasTurnstile) {
+      try {
+        const postRes = await fetchWithTimeout(
+          endpoint,
+          {
+            method: 'POST',
+            headers: {
+              Accept: 'application/json',
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+              videoQuality: '720',
+            }),
+          },
+          6000
+        );
+        const postParsed = await safeReadJson<any>(postRes);
+        if (postParsed.isJson && postParsed.data) {
+          const st = postParsed.data.status;
+          const code = typeof postParsed.data.error?.code === 'string' ? postParsed.data.error.code : '';
+          if (st === 'tunnel' || st === 'redirect' || st === 'stream' || st === 'picker') {
+            authStatus = 'open';
+          } else if (/auth|jwt|turnstile|api_key/i.test(code)) {
+            authStatus = 'auth-required';
+            errorCode = code;
+          } else if (postRes.ok) {
+            authStatus = 'open';
+          }
+        }
+      } catch {
+        // Keep info-based authStatus
+      }
+    } else {
+      errorCode = 'turnstile.enabled';
+    }
+
+    const details = [
+      `${latencyMs} ms`,
+      version ? `v${version}` : null,
+      servicesCount ? `${servicesCount} services` : null,
+    ]
+      .filter(Boolean)
+      .join(' · ');
+
+    if (authStatus === 'auth-required') {
+      return {
+        ok: true,
+        endpoint,
+        host,
+        latencyMs,
+        version,
+        servicesCount,
+        authStatus,
+        errorCode,
+        message: `Online (${details}) — Turnstile/API key required for anonymous requests. A self-hosted Cobalt instance without auth works best.`,
+      };
+    }
+
+    return {
+      ok: true,
+      endpoint,
+      host,
+      latencyMs,
+      version,
+      servicesCount,
+      authStatus: authStatus === 'open' ? 'open' : 'unknown',
+      message:
+        authStatus === 'open'
+          ? `Connected to ${host} (${details}) — Ready for instant downloads.`
+          : `Reached ${host} (${details}) — Server responded normally.`,
+    };
+  } catch (err: any) {
+    const latencyMs = Math.max(1, Math.round(performance.now() - started));
+    const timedOut = err?.name === 'AbortError';
+    return {
+      ok: false,
+      endpoint,
+      host,
+      latencyMs,
+      version: null,
+      servicesCount: null,
+      authStatus: 'unknown',
+      message: timedOut
+        ? `${host} timed out after 6 seconds. Try another instance.`
+        : `Could not reach ${host} (network error or CORS blocked).`,
+    };
+  }
+}
+
+export async function testCobaltConnection(rawUrl: string): Promise<CobaltTestResult> {
+  const trimmed = rawUrl.trim();
+  if (trimmed) {
+    const normalized = normalizeCobaltEndpoint(trimmed);
+    if (!normalized) {
+      return {
+        ok: false,
+        endpoint: trimmed,
+        host: trimmed,
+        latencyMs: 0,
+        version: null,
+        servicesCount: null,
+        authStatus: 'unknown',
+        message: 'Enter a valid http:// or https:// Cobalt API URL.',
+      };
+    }
+    return probeSingleCobaltServer(normalized);
+  }
+
+  // Empty URL -> test built-in public Cobalt pool in parallel
+  const results = await Promise.all(DEFAULT_COBALT_INSTANCES.map((u) => probeSingleCobaltServer(u)));
+  const online = results.filter((r) => r.ok);
+  const open = online.find((r) => r.authStatus === 'open');
+  const fastest = (open || online.sort((a, b) => a.latencyMs - b.latencyMs)[0] || results[0]);
+  const summaryPrefix = `Public pool: ${online.length}/${results.length} online`;
+
+  if (open) {
+    return {
+      ...open,
+      testedCount: results.length,
+      onlineCount: online.length,
+      message: `${summaryPrefix} — ${open.host} (${open.latencyMs} ms) is open for direct downloads.`,
+    };
+  }
+  if (online.length > 0) {
+    return {
+      ...fastest,
+      testedCount: results.length,
+      onlineCount: online.length,
+      message: `${summaryPrefix} (fastest: ${fastest.host}, ${fastest.latencyMs} ms) — Public instances require Turnstile/API auth; Piped, Invidious, TikWM & CORS proxy fallbacks remain active automatically.`,
+    };
+  }
+  return {
+    ...fastest,
+    ok: false,
+    testedCount: results.length,
+    onlineCount: 0,
+    message: `${summaryPrefix} — No public Cobalt instances responded. Built-in Piped, Invidious, TikWM & proxy extractors remain active.`,
+  };
 }
 
 async function tryTikWmClient(targetUrl: string): Promise<ProbeResult | null> {
@@ -515,6 +842,8 @@ async function tryTikWmClient(targetUrl: string): Promise<ProbeResult | null> {
       suggestedFilename: `${title}.${isSlideshow ? 'jpg' : 'mp4'}`,
       formats,
       engineUsed: 'tikwm',
+      serverUsed: 'www.tikwm.com',
+      extractionTrace: ['www.tikwm.com: connected'],
       canDownloadDirectly: true,
       note: 'Watermark-free TikTok video and audio streams ready to download.',
     };
@@ -609,6 +938,8 @@ async function tryFxTwitterClient(targetUrl: string): Promise<ProbeResult | null
         suggestedFilename: `${title}.mp4`,
         formats,
         engineUsed: 'fxtwitter',
+        serverUsed: 'api.fxtwitter.com',
+        extractionTrace: ['api.fxtwitter.com: connected'],
         canDownloadDirectly: true,
         note: 'Direct MP4 video extracted from X / Twitter.',
       };
@@ -643,6 +974,8 @@ async function tryFxTwitterClient(targetUrl: string): Promise<ProbeResult | null
         suggestedFilename: `${title}.jpg`,
         formats,
         engineUsed: 'fxtwitter',
+        serverUsed: 'api.fxtwitter.com',
+        extractionTrace: ['api.fxtwitter.com: connected'],
         canDownloadDirectly: true,
         note: 'Full-resolution image(s) extracted from X / Twitter.',
       };
@@ -653,19 +986,22 @@ async function tryFxTwitterClient(targetUrl: string): Promise<ProbeResult | null
   return null;
 }
 
-async function tryPipedYouTubeClient(targetUrl: string): Promise<ProbeResult | null> {
+async function tryPipedYouTubeClient(
+  targetUrl: string,
+  attempts: string[]
+): Promise<ProbeResult | null> {
   const videoId = extractYouTubeId(targetUrl);
   if (!videoId) return null;
 
   for (const base of PIPED_INSTANCES) {
+    const host = safeHost(base);
     try {
-      const res = await fetchWithTimeout(
-        `${base}/streams/${videoId}`,
-        {},
-        9000
-      );
+      const res = await fetchWithTimeout(`${base}/streams/${videoId}`, {}, 6500);
       const parsed = await safeReadJson<any>(res);
-      if (!parsed.isJson || !parsed.data || parsed.data.error) continue;
+      if (!parsed.isJson || !parsed.data || parsed.data.error) {
+        attempts.push(`${host}: unavailable`);
+        continue;
+      }
       const d = parsed.data;
       const videoStreams: any[] = Array.isArray(d.videoStreams) ? d.videoStreams : [];
       const audioStreams: any[] = Array.isArray(d.audioStreams) ? d.audioStreams : [];
@@ -676,7 +1012,10 @@ async function tryPipedYouTubeClient(targetUrl: string): Promise<ProbeResult | n
         .filter((a) => typeof a.url === 'string')
         .sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0));
 
-      if (muxed.length === 0 && audioSorted.length === 0) continue;
+      if (muxed.length === 0 && audioSorted.length === 0) {
+        attempts.push(`${host}: no streams`);
+        continue;
+      }
 
       const title = cleanFilename(d.title || 'YouTube Video');
       const author = d.uploader || 'YouTube';
@@ -685,9 +1024,13 @@ async function tryPipedYouTubeClient(targetUrl: string): Promise<ProbeResult | n
 
       const formats: FormatOption[] = [];
       muxed.slice(0, 5).forEach((v, idx) => {
-        const len = typeof v.contentLength === 'number' && v.contentLength > 0 ? v.contentLength : null;
+        const len =
+          typeof v.contentLength === 'number' && v.contentLength > 0 ? v.contentLength : null;
         formats.push({
-          id: v.quality && !formats.some((f) => f.id === String(v.quality).toLowerCase()) ? String(v.quality).toLowerCase() : `yt_mux_${idx}`,
+          id:
+            v.quality && !formats.some((f) => f.id === String(v.quality).toLowerCase())
+              ? String(v.quality).toLowerCase()
+              : `yt_mux_${idx}`,
           label: `MP4 Stream (${v.quality || 'Standard'})`,
           shortLabel: `${v.quality || 'MP4'} MP4`,
           category: 'video',
@@ -702,7 +1045,8 @@ async function tryPipedYouTubeClient(targetUrl: string): Promise<ProbeResult | n
       });
 
       audioSorted.slice(0, 2).forEach((a, idx) => {
-        const len = typeof a.contentLength === 'number' && a.contentLength > 0 ? a.contentLength : null;
+        const len =
+          typeof a.contentLength === 'number' && a.contentLength > 0 ? a.contentLength : null;
         const container = String(a.format || 'm4a').toLowerCase().includes('webm') ? 'webm' : 'm4a';
         formats.push({
           id: idx === 0 ? 'audio_m4a' : 'audio_192',
@@ -730,6 +1074,7 @@ async function tryPipedYouTubeClient(targetUrl: string): Promise<ProbeResult | n
         needsTool: false,
       });
 
+      attempts.push(`${host}: connected`);
       return {
         url: targetUrl,
         platform: 'youtube',
@@ -746,13 +1091,458 @@ async function tryPipedYouTubeClient(targetUrl: string): Promise<ProbeResult | n
         suggestedFilename: `${title}.mp4`,
         formats,
         engineUsed: 'piped',
+        serverUsed: host,
+        extractionTrace: [...attempts],
         canDownloadDirectly: true,
-        note: 'Direct YouTube stream extracted via Piped fallback.',
+        note: `Direct YouTube stream extracted via ${host}.`,
       };
     } catch {
-      // Continue
+      attempts.push(`${host}: unreachable`);
     }
   }
+  return null;
+}
+
+async function discoverInvidiousInstances(): Promise<string[]> {
+  const now = Date.now();
+  if (memoryInvidiousCache && now - memoryInvidiousCache.ts < INVIDIOUS_CACHE_TTL_MS) {
+    return memoryInvidiousCache.hosts;
+  }
+  try {
+    const raw = window.localStorage.getItem(INVIDIOUS_CACHE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed.ts === 'number' && Array.isArray(parsed.hosts) && now - parsed.ts < INVIDIOUS_CACHE_TTL_MS) {
+        memoryInvidiousCache = parsed;
+        return parsed.hosts;
+      }
+    }
+  } catch {
+    // Ignore storage errors
+  }
+
+  const hosts: string[] = [];
+  try {
+    const res = await fetchWithTimeout(
+      'https://api.invidious.io/instances.json?sort_by=type,health',
+      {},
+      5000
+    );
+    const parsed = await safeReadJson<any[]>(res);
+    if (parsed.isJson && Array.isArray(parsed.data)) {
+      for (const entry of parsed.data) {
+        const meta = Array.isArray(entry) ? entry[1] : null;
+        if (
+          meta &&
+          meta.type === 'https' &&
+          meta.api === true &&
+          meta.cors === true &&
+          typeof meta.uri === 'string' &&
+          meta.uri.startsWith('https://')
+        ) {
+          hosts.push(meta.uri.replace(/\/$/, ''));
+          if (hosts.length >= 4) break;
+        }
+      }
+    }
+  } catch {
+    // Fall back to curated hosts
+  }
+
+  for (const fallback of FALLBACK_INVIDIOUS_INSTANCES) {
+    if (!hosts.includes(fallback)) hosts.push(fallback);
+  }
+
+  const payload = { ts: now, hosts: hosts.slice(0, 5) };
+  memoryInvidiousCache = payload;
+  try {
+    window.localStorage.setItem(INVIDIOUS_CACHE_KEY, JSON.stringify(payload));
+  } catch {
+    // Ignore quota errors
+  }
+  return payload.hosts;
+}
+
+async function tryInvidiousYouTubeClient(
+  targetUrl: string,
+  attempts: string[]
+): Promise<ProbeResult | null> {
+  const videoId = extractYouTubeId(targetUrl);
+  if (!videoId) return null;
+
+  const hosts = await discoverInvidiousInstances();
+  for (const base of hosts) {
+    const host = safeHost(base);
+    try {
+      const res = await fetchWithTimeout(`${base}/api/v1/videos/${videoId}`, {}, 6000);
+      const parsed = await safeReadJson<any>(res);
+      if (!parsed.isJson || !parsed.data || parsed.data.error) {
+        attempts.push(`${host}: HTTP ${res.status}`);
+        continue;
+      }
+      const d = parsed.data;
+      const formatStreams: any[] = Array.isArray(d.formatStreams) ? d.formatStreams : [];
+      const adaptiveFormats: any[] = Array.isArray(d.adaptiveFormats) ? d.adaptiveFormats : [];
+      const muxed = formatStreams.filter(
+        (v) => typeof v?.url === 'string' && String(v?.container || v?.type || '').toLowerCase().includes('mp4')
+      );
+      const audioStreams = adaptiveFormats
+        .filter((a) => typeof a?.url === 'string' && String(a?.type || '').startsWith('audio/'))
+        .sort((a, b) => Number(b.bitrate || 0) - Number(a.bitrate || 0));
+
+      if (muxed.length === 0 && audioStreams.length === 0) {
+        attempts.push(`${host}: no streams`);
+        continue;
+      }
+
+      const title = cleanFilename(d.title || 'YouTube Video');
+      const author = d.author || 'YouTube';
+      const thumb = `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
+      const durationSec = typeof d.lengthSeconds === 'number' && d.lengthSeconds > 0 ? d.lengthSeconds : null;
+
+      const formats: FormatOption[] = [];
+      muxed.slice(0, 5).forEach((v, idx) => {
+        const label = v.qualityLabel || v.quality || 'MP4';
+        const idKey = String(label).toLowerCase().replace(/[^a-z0-9]+/g, '_');
+        const len = v.clen && /^\d+$/.test(String(v.clen)) ? Number(v.clen) : null;
+        formats.push({
+          id: !formats.some((f) => f.id === idKey) ? idKey : `inv_mux_${idx}`,
+          label: `MP4 Stream (${label})`,
+          shortLabel: `${label} MP4`,
+          category: 'video',
+          container: 'mp4',
+          resolution: label,
+          fps: typeof v.fps === 'number' ? v.fps : undefined,
+          sizeBytes: len,
+          sourceUrl: v.url,
+          directMatch: idx === 0,
+          needsTool: false,
+        });
+      });
+
+      audioStreams.slice(0, 2).forEach((a, idx) => {
+        const isWebm = String(a.container || a.type || '').toLowerCase().includes('webm');
+        const container = isWebm ? 'webm' : 'm4a';
+        const kbps = a.bitrate ? `${Math.round(Number(a.bitrate) / 1000)}k` : 'Best';
+        const len = a.clen && /^\d+$/.test(String(a.clen)) ? Number(a.clen) : null;
+        formats.push({
+          id: idx === 0 ? 'audio_m4a' : 'audio_192',
+          label: `Audio (${kbps})`,
+          shortLabel: `${kbps} ${container.toUpperCase()}`,
+          category: 'audio',
+          container,
+          bitrate: kbps,
+          sizeBytes: len,
+          sourceUrl: a.url,
+          directMatch: idx === 0,
+          needsTool: false,
+        });
+      });
+
+      formats.push({
+        id: 'image_orig',
+        label: 'HD Thumbnail (JPG)',
+        shortLabel: 'Cover IMG',
+        category: 'image',
+        container: 'jpg',
+        resolution: '1280×720',
+        sourceUrl: `https://i.ytimg.com/vi/${videoId}/maxresdefault.jpg`,
+        directMatch: true,
+        needsTool: false,
+      });
+
+      attempts.push(`${host}: connected`);
+      return {
+        url: targetUrl,
+        platform: 'youtube',
+        platformName: 'YouTube',
+        title,
+        author,
+        durationSec,
+        thumbnailUrl: thumb,
+        category: 'video',
+        isDirectMedia: true,
+        supportsRanges: true,
+        contentType: 'video/mp4',
+        contentLength: formats[0]?.sizeBytes ?? null,
+        suggestedFilename: `${title}.mp4`,
+        formats,
+        engineUsed: 'invidious',
+        serverUsed: host,
+        extractionTrace: [...attempts],
+        canDownloadDirectly: true,
+        note: `Direct YouTube stream extracted via Invidious (${host}).`,
+      };
+    } catch {
+      attempts.push(`${host}: unreachable`);
+    }
+  }
+  return null;
+}
+
+function unescapeExtractedUrl(raw: string): string {
+  return raw
+    .replace(/\\u0026/gi, '&')
+    .replace(/\\u0025/gi, '%')
+    .replace(/\\u003D/gi, '=')
+    .replace(/\\u002F/gi, '/')
+    .replace(/\\\//g, '/')
+    .replace(/&amp;/gi, '&')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&#x([0-9a-f]+);/gi, (_, hex) => {
+      try {
+        return String.fromCodePoint(parseInt(hex, 16));
+      } catch {
+        return '';
+      }
+    })
+    .replace(/&#(\d+);/g, (_, dec) => {
+      try {
+        return String.fromCodePoint(parseInt(dec, 10));
+      } catch {
+        return '';
+      }
+    })
+    .trim();
+}
+
+function extractHtmlMeta(html: string, key: string): string | null {
+  const esc = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const m1 = html.match(new RegExp(`<meta[^>]+(?:property|name)=["']${esc}["'][^>]+content=["']([^"']+)["']`, 'i'));
+  const m2 = html.match(new RegExp(`<meta[^>]+content=["']([^"']+)["'][^>]+(?:property|name)=["']${esc}["']`, 'i'));
+  const hit = m1?.[1] || m2?.[1];
+  return hit ? unescapeExtractedUrl(hit) : null;
+}
+
+function extractDirectMediaFromHtml(html: string): {
+  videoUrl: string | null;
+  sdVideoUrl: string | null;
+  imageUrl: string | null;
+  title: string | null;
+} {
+  const videoPatterns = [
+    /"browser_native_hd_url"\s*:\s*"(https?:[^"]+)"/i,
+    /"playable_url_quality_hd"\s*:\s*"(https?:[^"]+)"/i,
+    /"hd_src(?:_no_ratelimit)?"\s*:\s*"(https?:[^"]+)"/i,
+    /"video_url"\s*:\s*"(https?:[^"]+)"/i,
+  ];
+  const sdPatterns = [
+    /"browser_native_sd_url"\s*:\s*"(https?:[^"]+)"/i,
+    /"playable_url"\s*:\s*"(https?:[^"]+)"/i,
+    /"sd_src(?:_no_ratelimit)?"\s*:\s*"(https?:[^"]+)"/i,
+  ];
+
+  let videoUrl: string | null = null;
+  let sdVideoUrl: string | null = null;
+
+  for (const re of videoPatterns) {
+    const m = html.match(re);
+    if (m?.[1]) {
+      const candidate = unescapeExtractedUrl(m[1]);
+      if (/^https?:\/\//i.test(candidate) && !/\.js(\?|$)|\/login/i.test(candidate)) {
+        videoUrl = candidate;
+        break;
+      }
+    }
+  }
+
+  for (const re of sdPatterns) {
+    const m = html.match(re);
+    if (m?.[1]) {
+      const candidate = unescapeExtractedUrl(m[1]);
+      if (/^https?:\/\//i.test(candidate) && !/\.js(\?|$)|\/login/i.test(candidate)) {
+        sdVideoUrl = candidate;
+        break;
+      }
+    }
+  }
+
+  if (!videoUrl) {
+    const ogVid =
+      extractHtmlMeta(html, 'og:video:secure_url') ||
+      extractHtmlMeta(html, 'og:video:url') ||
+      extractHtmlMeta(html, 'og:video');
+    if (ogVid && /^https?:\/\//i.test(ogVid)) {
+      videoUrl = ogVid;
+    }
+  }
+
+  if (!videoUrl) {
+    const tagMatch = html.match(/<(?:video|source)[^>]+src=["'](https?:\/\/[^"']+)["']/i);
+    if (tagMatch?.[1]) {
+      const candidate = unescapeExtractedUrl(tagMatch[1]);
+      if (!/\.js(\?|$)|blob:/i.test(candidate)) {
+        videoUrl = candidate;
+      }
+    }
+  }
+
+  if (!videoUrl && sdVideoUrl) {
+    videoUrl = sdVideoUrl;
+    sdVideoUrl = null;
+  }
+
+  let imageUrl =
+    extractHtmlMeta(html, 'og:image') ||
+    extractHtmlMeta(html, 'twitter:image') ||
+    null;
+  if (!imageUrl) {
+    const imgMatch =
+      html.match(/"display_url"\s*:\s*"(https?:[^"]+)"/i) ||
+      html.match(/"thumbnail_src"\s*:\s*"(https?:[^"]+)"/i);
+    if (imgMatch?.[1]) imageUrl = unescapeExtractedUrl(imgMatch[1]);
+  }
+
+  const titleMatch = html.match(/<title[^>]*>([^<]+)<\/title>/i);
+  const title =
+    extractHtmlMeta(html, 'og:title') ||
+    extractHtmlMeta(html, 'twitter:title') ||
+    (titleMatch?.[1] ? unescapeExtractedUrl(titleMatch[1]) : null);
+
+  return { videoUrl, sdVideoUrl, imageUrl, title };
+}
+
+function buildSocialCandidateUrls(targetUrl: string, platformId: PlatformId): string[] {
+  const urls: string[] = [];
+  if (platformId === 'instagram') {
+    const m = targetUrl.match(/instagram\.com\/(p|reel|reels|tv)\/([A-Za-z0-9_-]+)/i);
+    if (m) {
+      const kind = m[1].toLowerCase() === 'reels' ? 'reel' : m[1].toLowerCase();
+      urls.push(`https://www.instagram.com/${kind}/${m[2]}/embed/captioned/`);
+    }
+  }
+  if (platformId === 'facebook') {
+    const m = targetUrl.replace(/^https?:\/\/(?:www\.)?facebook\.com/i, 'https://m.facebook.com');
+    if (m !== targetUrl) urls.push(m);
+  }
+  urls.push(targetUrl);
+  return urls;
+}
+
+async function tryCorsProxyExtractClient(
+  targetUrl: string,
+  platform: { id: PlatformId; name: string },
+  attempts: string[]
+): Promise<ProbeResult | null> {
+  const urlsToInspect = buildSocialCandidateUrls(targetUrl, platform.id);
+  let bestMeta: { title: string | null; imageUrl: string | null; proxyName: string } | null = null;
+
+  for (const inspectUrl of urlsToInspect) {
+    for (const proxy of CORS_PROXIES) {
+      try {
+        const res = await fetchWithTimeout(proxy.build(inspectUrl), {}, 6500);
+        if (!res.ok) {
+          attempts.push(`${proxy.name}: HTTP ${res.status}`);
+          continue;
+        }
+        const html = await res.text();
+        if (!html || html.length < 200) {
+          attempts.push(`${proxy.name}: empty`);
+          continue;
+        }
+        const extracted = extractDirectMediaFromHtml(html);
+        if (extracted.videoUrl) {
+          const title = cleanFilename(extracted.title || `${platform.name} Video`);
+          const formats: FormatOption[] = [
+            {
+              id: '1080p',
+              label: extracted.sdVideoUrl ? 'HD Stream (MP4)' : 'Direct Stream (MP4)',
+              shortLabel: extracted.sdVideoUrl ? 'HD MP4' : 'Direct MP4',
+              category: 'video',
+              container: 'mp4',
+              resolution: extracted.sdVideoUrl ? 'HD' : 'Native',
+              sourceUrl: extracted.videoUrl,
+              directMatch: true,
+              needsTool: false,
+            },
+          ];
+          if (extracted.sdVideoUrl) {
+            formats.push({
+              id: '720p',
+              label: 'Standard Stream (MP4)',
+              shortLabel: 'SD MP4',
+              category: 'video',
+              container: 'mp4',
+              resolution: 'SD',
+              sourceUrl: extracted.sdVideoUrl,
+              directMatch: false,
+              needsTool: false,
+            });
+          }
+          if (extracted.imageUrl) {
+            formats.push({
+              id: 'image_orig',
+              label: 'Cover Thumbnail (Original)',
+              shortLabel: 'Cover IMG',
+              category: 'image',
+              container: 'jpg',
+              sourceUrl: extracted.imageUrl,
+              directMatch: true,
+              needsTool: false,
+            });
+          }
+          attempts.push(`${proxy.name}: connected`);
+          return {
+            url: targetUrl,
+            platform: platform.id,
+            platformName: platform.name,
+            title,
+            author: platform.name,
+            durationSec: null,
+            thumbnailUrl: extracted.imageUrl,
+            category: 'video',
+            isDirectMedia: true,
+            supportsRanges: true,
+            contentType: 'video/mp4',
+            contentLength: null,
+            suggestedFilename: `${title}.mp4`,
+            formats,
+            engineUsed: 'cors-proxy',
+            serverUsed: `${proxy.name} (direct)`,
+            extractionTrace: [...attempts],
+            canDownloadDirectly: true,
+            note: `Direct ${platform.name} video stream extracted via ${proxy.name}.`,
+          };
+        }
+        if ((extracted.title || extracted.imageUrl) && !bestMeta) {
+          bestMeta = {
+            title: extracted.title,
+            imageUrl: extracted.imageUrl,
+            proxyName: proxy.name,
+          };
+        }
+        attempts.push(`${proxy.name}: no direct video`);
+      } catch {
+        attempts.push(`${proxy.name}: unreachable`);
+      }
+    }
+  }
+
+  if (bestMeta?.imageUrl && platform.id === 'instagram' && /\/p\//i.test(targetUrl)) {
+    const title = cleanFilename(bestMeta.title || 'Instagram Post');
+    return {
+      url: targetUrl,
+      platform: platform.id,
+      platformName: platform.name,
+      title,
+      author: platform.name,
+      durationSec: null,
+      thumbnailUrl: bestMeta.imageUrl,
+      category: 'image',
+      isDirectMedia: true,
+      supportsRanges: true,
+      contentType: 'image/jpeg',
+      contentLength: null,
+      suggestedFilename: `${title}.jpg`,
+      formats: buildFallbackFormats('image', bestMeta.imageUrl, 'jpg', null, bestMeta.imageUrl),
+      engineUsed: 'cors-proxy',
+      serverUsed: `${bestMeta.proxyName} (image)`,
+      extractionTrace: [...attempts],
+      canDownloadDirectly: true,
+      note: `High-resolution photo extracted via ${bestMeta.proxyName}.`,
+    };
+  }
+
   return null;
 }
 
@@ -792,6 +1582,8 @@ async function tryRedditClient(targetUrl: string): Promise<ProbeResult | null> {
         suggestedFilename: `${title}.mp4`,
         formats: buildFallbackFormats('video', redditVideo, 'mp4', null, thumb),
         engineUsed: 'reddit-json',
+        serverUsed: 'www.reddit.com',
+        extractionTrace: ['www.reddit.com: connected'],
         canDownloadDirectly: true,
         note: 'Direct MP4 stream extracted from Reddit post JSON.',
       };
@@ -819,6 +1611,8 @@ async function tryRedditClient(targetUrl: string): Promise<ProbeResult | null> {
         suggestedFilename: `${title}.${ext}`,
         formats: buildFallbackFormats('image', imgUrl, ext, null, imgUrl),
         engineUsed: 'reddit-json',
+        serverUsed: 'www.reddit.com',
+        extractionTrace: ['www.reddit.com: connected'],
         canDownloadDirectly: true,
       };
     }
@@ -923,6 +1717,8 @@ export async function extractMediaClient(
         extInfo.category === 'image' ? targetUrl : null
       ),
       engineUsed: 'direct-http',
+      serverUsed: parsedUrl.hostname,
+      extractionTrace: [`${parsedUrl.hostname}: direct HTTP`],
       canDownloadDirectly: true,
       note:
         extInfo.category === 'file'
@@ -986,6 +1782,8 @@ export async function extractMediaClient(
           suggestedFilename: `${title}.${ext}`,
           formats: buildFallbackFormats(category, targetUrl, ext, contentLength, category === 'image' ? targetUrl : null),
           engineUsed: 'direct-http',
+          serverUsed: parsedUrl.hostname,
+          extractionTrace: [`${parsedUrl.hostname}: direct HTTP`],
           canDownloadDirectly: true,
         };
       }
@@ -994,34 +1792,63 @@ export async function extractMediaClient(
     }
   }
 
-  // 2. Platform-specific fast CORS-friendly extractors
+  const attempts: string[] = [];
+
+  // 2. If user set a custom Cobalt URL, try it first across any social platform
+  if (customCobaltUrl && customCobaltUrl.trim() && platform.id !== 'direct') {
+    const customNorm = normalizeCobaltEndpoint(customCobaltUrl);
+    if (customNorm) {
+      const customHit = await trySingleCobaltEndpoint(customNorm, targetUrl, platform, attempts, true);
+      if (customHit) return customHit;
+    }
+  }
+
+  // 3. Fast platform-specific CORS-friendly extractors
   if (platform.id === 'tiktok') {
     const tik = await tryTikWmClient(targetUrl);
     if (tik) return tik;
+    attempts.push('www.tikwm.com: no stream');
   }
   if (platform.id === 'twitter') {
     const fx = await tryFxTwitterClient(targetUrl);
     if (fx) return fx;
+    attempts.push('api.fxtwitter.com: no stream');
   }
   if (platform.id === 'reddit') {
     const red = await tryRedditClient(targetUrl);
     if (red) return red;
+    attempts.push('www.reddit.com: no stream');
   }
   if (platform.id === 'youtube') {
-    const piped = await tryPipedYouTubeClient(targetUrl);
+    const piped = await tryPipedYouTubeClient(targetUrl, attempts);
     if (piped) return piped;
+    const invidious = await tryInvidiousYouTubeClient(targetUrl, attempts);
+    if (invidious) return invidious;
   }
 
-  // 3. Cobalt API instances (user custom instance first, then public fallbacks)
+  // 4. Multi-server public Cobalt v10/v11 waterfall
   if (platform.id !== 'direct') {
-    const cobalt = await tryCobaltClient(targetUrl, platform, customCobaltUrl);
+    const cobalt = await tryCobaltClient(targetUrl, platform, undefined, attempts);
     if (cobalt) return cobalt;
   }
 
-  // 4. Metadata fallback (noembed + YouTube thumbnail) so we never fail with JSON errors
+  // 5. CORS-proxied direct page/embed extraction (Instagram, Facebook, Snapchat, LinkedIn)
+  if (
+    platform.id === 'instagram' ||
+    platform.id === 'facebook' ||
+    platform.id === 'snapchat' ||
+    platform.id === 'linkedin'
+  ) {
+    const proxied = await tryCorsProxyExtractClient(targetUrl, platform, attempts);
+    if (proxied) return proxied;
+  }
+
+  // 6. Metadata fallback (noembed + YouTube thumbnail) so we never fail with JSON errors
   const meta = await tryNoEmbedMetadata(targetUrl);
+  if (meta) attempts.push('noembed.com: metadata');
   const ytId = platform.id === 'youtube' ? extractYouTubeId(targetUrl) : null;
-  const fallbackThumb = meta?.thumbnailUrl || (ytId ? `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg` : null);
+  const fallbackThumb =
+    meta?.thumbnailUrl || (ytId ? `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg` : null);
   const finalTitle = cleanFilename(meta?.title || `${platform.name} Media Link`);
 
   return {
@@ -1040,11 +1867,16 @@ export async function extractMediaClient(
     suggestedFilename: `${finalTitle}.mp4`,
     formats: buildFallbackFormats('video', null, 'mp4', null, fallbackThumb),
     engineUsed: meta ? 'oembed' : 'client',
+    serverUsed: meta ? 'noembed.com (metadata)' : 'Browser Fallback',
+    extractionTrace: attempts,
     canDownloadDirectly: false,
     note:
-      platform.id === 'instagram' || platform.id === 'facebook' || platform.id === 'snapchat' || platform.id === 'linkedin'
-        ? `Loaded ${platform.name} link. Public Cobalt instances currently require Turnstile/API auth — add your own Cobalt API URL in Settings for instant browser downloads, or run Salman Jatt PC Setup (yt-dlp).`
-        : `Metadata loaded cleanly via browser fallback. To download full 4K/HD streams, add a personal Cobalt API URL in Settings or use the PC Setup (yt-dlp).`,
+      platform.id === 'instagram' ||
+      platform.id === 'facebook' ||
+      platform.id === 'snapchat' ||
+      platform.id === 'linkedin'
+        ? `Tried ${attempts.length} fallback servers for ${platform.name}. Direct extraction is currently rate-limited or login-gated — add an open self-hosted Cobalt API URL in Settings or use Salman Jatt PC Setup (yt-dlp).`
+        : `Metadata loaded cleanly after checking ${attempts.length} fallback server(s). To download full 4K/HD streams, add an open Cobalt API URL in Settings or use the PC Setup (yt-dlp).`,
   };
 }
 

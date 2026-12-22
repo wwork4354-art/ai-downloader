@@ -76,8 +76,12 @@ export interface ProbeResult {
     | 'tikwm'
     | 'fxtwitter'
     | 'piped'
+    | 'invidious'
+    | 'cors-proxy'
     | 'client'
     | 'fallback';
+  serverUsed?: string;
+  extractionTrace?: string[];
   note?: string;
   canDownloadDirectly: boolean;
 }

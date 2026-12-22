@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import {
   AlertCircle,
   Check,
+  ChevronDown,
+  ChevronUp,
   Copy,
   Download,
   Film,
@@ -10,6 +12,7 @@ import {
   Music,
   Package,
   Plus,
+  Server,
   X,
 } from 'lucide-react';
 import type { FormatOption, MediaCategory, ProbeResult } from '../types';
@@ -62,6 +65,7 @@ export function ProbePanel({
   const [imgBroken, setImgBroken] = useState(false);
   const [useDirectThumb, setUseDirectThumb] = useState(false);
   const [copiedCmd, setCopiedCmd] = useState(false);
+  const [showTrace, setShowTrace] = useState(false);
 
   const filteredFormats = probe.formats.filter((f) => f.category === selectedCategory);
 
@@ -71,6 +75,7 @@ export function ProbePanel({
     setFilename(probe.title);
     setImgBroken(false);
     setUseDirectThumb(false);
+    setShowTrace(false);
   }, [probe, initialCategory, initialQuality]);
 
   useEffect(() => {
@@ -205,6 +210,71 @@ export function ProbePanel({
                 <span aria-hidden="true">·</span>
                 <span className="capitalize">{probe.engineUsed.replace('-', ' ')}</span>
               </p>
+
+              {/* Connected Server Status Badge */}
+              <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (probe.extractionTrace && probe.extractionTrace.length > 0) {
+                      setShowTrace((v) => !v);
+                    }
+                  }}
+                  title={
+                    probe.extractionTrace && probe.extractionTrace.length > 0
+                      ? 'Click to view servers tried during extraction'
+                      : 'Extraction server'
+                  }
+                  className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-[11px] font-medium transition-colors ${
+                    probe.canDownloadDirectly
+                      ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/15'
+                      : 'border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-300 hover:bg-amber-500/15'
+                  } ${probe.extractionTrace && probe.extractionTrace.length > 0 ? 'cursor-pointer' : 'cursor-default'}`}
+                >
+                  <span
+                    className={`h-1.5 w-1.5 rounded-full shrink-0 ${
+                      probe.canDownloadDirectly ? 'bg-emerald-500' : 'bg-amber-500'
+                    }`}
+                  />
+                  <Server className="h-3 w-3 shrink-0 opacity-80" />
+                  <span className="truncate max-w-[260px]">
+                    {probe.canDownloadDirectly ? 'Connected:' : 'Metadata:'}{' '}
+                    <span className="font-mono">
+                      {probe.serverUsed || probe.engineUsed.replace('-', ' ')}
+                    </span>
+                  </span>
+                  {probe.extractionTrace && probe.extractionTrace.length > 0 && (
+                    showTrace ? (
+                      <ChevronUp className="h-3 w-3 shrink-0 opacity-75" />
+                    ) : (
+                      <ChevronDown className="h-3 w-3 shrink-0 opacity-75" />
+                    )
+                  )}
+                </button>
+              </div>
+
+              {showTrace && probe.extractionTrace && probe.extractionTrace.length > 0 && (
+                <div className="mt-2 rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0B0F17] px-3 py-2">
+                  <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400 mb-1">
+                    Extraction Waterfall
+                  </p>
+                  <ul className="space-y-0.5 font-mono text-[11px] text-slate-600 dark:text-slate-300">
+                    {probe.extractionTrace.map((entry, idx) => {
+                      const ok = /connected|direct HTTP/i.test(entry);
+                      return (
+                        <li key={`${idx}-${entry}`} className="flex items-center gap-1.5">
+                          <span
+                            className={`h-1.5 w-1.5 rounded-full shrink-0 ${
+                              ok ? 'bg-emerald-500' : 'bg-slate-400 dark:bg-slate-600'
+                            }`}
+                          />
+                          <span className="truncate">{entry}</span>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              )}
             </div>
             <button
               type="button"

@@ -1,6 +1,17 @@
 import { useState } from 'react';
-import { Check, CheckCircle2, Copy, Moon, Sun, AlertCircle } from 'lucide-react';
+import {
+  Activity,
+  AlertCircle,
+  Check,
+  CheckCircle2,
+  Copy,
+  Loader2,
+  Moon,
+  Sun,
+  XCircle,
+} from 'lucide-react';
 import type { AppSettings, SystemCapabilities } from '../types';
+import { testCobaltConnection, type CobaltTestResult } from '../lib/clientExtractor';
 
 interface SettingsViewProps {
   settings: AppSettings;
@@ -14,6 +25,8 @@ export function SettingsView({
   onUpdateSettings,
 }: SettingsViewProps) {
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [testingCobalt, setTestingCobalt] = useState(false);
+  const [cobaltTestResult, setCobaltTestResult] = useState<CobaltTestResult | null>(null);
 
   const copyCommand = async (key: string, cmd: string) => {
     try {
@@ -22,6 +35,29 @@ export function SettingsView({
       setTimeout(() => setCopiedKey(null), 1800);
     } catch {
       // Clipboard blocked
+    }
+  };
+
+  const handleTestCobalt = async () => {
+    if (testingCobalt) return;
+    setTestingCobalt(true);
+    setCobaltTestResult(null);
+    try {
+      const result = await testCobaltConnection(settings.customCobaltUrl || '');
+      setCobaltTestResult(result);
+    } catch (err: any) {
+      setCobaltTestResult({
+        ok: false,
+        endpoint: settings.customCobaltUrl || 'Public pool',
+        host: settings.customCobaltUrl || 'Public pool',
+        latencyMs: 0,
+        version: null,
+        servicesCount: null,
+        authStatus: 'unknown',
+        message: err?.message || 'Connection test failed unexpectedly.',
+      });
+    } finally {
+      setTestingCobalt(false);
     }
   };
 
@@ -188,24 +224,63 @@ export function SettingsView({
           </div>
         </div>
 
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-5">
-          <div className="min-w-0">
-            <p className="text-sm font-medium text-slate-900 dark:text-slate-100">
-              Custom Cobalt API URL (optional)
-            </p>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Used first before public fallback extractors for YouTube, TikTok, Instagram, and Facebook on static hosts.
-            </p>
+        <div className="flex flex-col gap-3 p-5">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div className="min-w-0">
+              <p className="text-sm font-medium text-slate-900 dark:text-slate-100">
+                Custom Cobalt API URL (optional)
+              </p>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                Tried first before automatic multi-server fallbacks (Cobalt pool, Piped, Invidious, TikWM &amp; CORS proxies). Leave blank to test the public pool.
+              </p>
+            </div>
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 shrink-0">
+              <input
+                type="url"
+                value={settings.customCobaltUrl || ''}
+                onChange={(e) => {
+                  onUpdateSettings({ ...settings, customCobaltUrl: e.target.value });
+                  if (cobaltTestResult) setCobaltTestResult(null);
+                }}
+                placeholder="https://your-cobalt-instance.com/"
+                className="w-full sm:w-64 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0B0F17] px-3 py-2 text-xs font-mono text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none"
+              />
+              <button
+                type="button"
+                disabled={testingCobalt}
+                onClick={() => void handleTestCobalt()}
+                className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-[#0E131D] px-3 py-2 text-xs font-medium text-slate-800 dark:text-slate-100 hover:bg-slate-200 dark:hover:bg-slate-800 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0"
+              >
+                {testingCobalt ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Activity className="h-3.5 w-3.5" />
+                )}
+                <span>{testingCobalt ? 'Testing…' : 'Test Connection'}</span>
+              </button>
+            </div>
           </div>
-          <input
-            type="url"
-            value={settings.customCobaltUrl || ''}
-            onChange={(e) =>
-              onUpdateSettings({ ...settings, customCobaltUrl: e.target.value })
-            }
-            placeholder="https://your-cobalt-instance.com/"
-            className="w-full sm:w-72 shrink-0 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0B0F17] px-3 py-2 text-xs font-mono text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none"
-          />
+
+          {cobaltTestResult && (
+            <div
+              className={`flex items-start gap-2 rounded-lg border px-3 py-2 text-xs ${
+                !cobaltTestResult.ok
+                  ? 'border-rose-500/30 bg-rose-500/8 text-rose-700 dark:text-rose-300'
+                  : cobaltTestResult.authStatus === 'auth-required'
+                  ? 'border-amber-500/30 bg-amber-500/8 text-amber-800 dark:text-amber-200'
+                  : 'border-emerald-500/30 bg-emerald-500/8 text-emerald-700 dark:text-emerald-300'
+              }`}
+            >
+              {!cobaltTestResult.ok ? (
+                <XCircle className="h-4 w-4 shrink-0 mt-0.5" />
+              ) : cobaltTestResult.authStatus === 'auth-required' ? (
+                <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+              ) : (
+                <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5" />
+              )}
+              <span className="leading-relaxed">{cobaltTestResult.message}</span>
+            </div>
+          )}
         </div>
       </div>
 
