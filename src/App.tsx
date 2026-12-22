@@ -537,6 +537,13 @@ export default function App() {
             ) {
               autoSavedJobIdsRef.current.add(updated.id);
               showToast(`Saved to Downloads: ${updated.filename}`);
+            } else if (
+              updated.status === 'error' &&
+              updated.errorMessage &&
+              !autoSavedJobIdsRef.current.has(`err:${updated.id}`)
+            ) {
+              autoSavedJobIdsRef.current.add(`err:${updated.id}`);
+              showToast(updated.errorMessage, 'error');
             }
           },
           backendAvailable

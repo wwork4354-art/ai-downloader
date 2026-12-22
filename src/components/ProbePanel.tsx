@@ -17,7 +17,7 @@ import {
 } from 'lucide-react';
 import type { FormatOption, MediaCategory, ProbeResult } from '../types';
 import { formatBytes, formatDuration, getPlatformMeta, thumbProxyUrl } from '../lib/format';
-import { buildForcedDownloadUrl } from '../lib/saveFile';
+import { fetchDirectStreamAndSave } from '../lib/saveFile';
 import { PlatformIcon } from './PlatformIcon';
 
 interface ProbePanelProps {
@@ -67,6 +67,8 @@ export function ProbePanel({
   const [useDirectThumb, setUseDirectThumb] = useState(false);
   const [copiedCmd, setCopiedCmd] = useState(false);
   const [showTrace, setShowTrace] = useState(false);
+  const [directSaving, setDirectSaving] = useState(false);
+  const [directSaveError, setDirectSaveError] = useState<string | null>(null);
 
 const PANEL_VIDEO_PRESETS: Array<{
   id: string;
@@ -503,13 +505,17 @@ function formatHeightRank(fmt: FormatOption): number {
           </div>
 
           {/* Engine notice if social stream needs yt-dlp or custom Cobalt */}
-          {(needsToolWarning || (probe.note && !probe.canDownloadDirectly)) && (
+          {(needsToolWarning || (probe.note && !probe.canDownloadDirectly) || directSaveError) && (
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-lg border border-amber-500/30 bg-amber-500/8 px-3.5 py-2.5 text-xs text-amber-800 dark:text-amber-200">
               <div className="flex items-start gap-2 min-w-0">
                 <AlertCircle className="h-4 w-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
                 <span className="leading-relaxed">
-                  {probe.note ||
-                    `${probe.platformName} pages require yt-dlp on the server host or a personal Cobalt API URL in Settings for full 4K/HD stream extraction. Switch to Image above to grab the cover thumbnail now, or paste a direct MP4/MP3/image link.`}
+                  {directSaveError
+                    ? directSaveError
+                    : selectedCategory === 'video' && !activeFormat?.sourceUrl && !ytdlpAvailable
+                    ? 'No combined progressive MP4 stream (video + audio) was returned for this video. Switch to the Audio tab for MP3, or run the PC Local Engine (yt-dlp) to download HD/4K MP4 with sound.'
+                    : probe.note ||
+                      `${probe.platformName} pages require yt-dlp on the server host or a personal Cobalt API URL in Settings for full 4K/HD stream extraction. Switch to Image above to grab the cover thumbnail now, or paste a direct MP4/MP3/image link.`}
                 </span>
               </div>
               {needsToolWarning && (
@@ -544,23 +550,30 @@ function formatHeightRank(fmt: FormatOption): number {
             </div>
             <div className="flex flex-wrap items-center gap-2 shrink-0">
               {directStreamUrl && activeFormat && (
-                <a
-                  href={
-                    directStreamUrl.startsWith('/') ||
-                    directStreamUrl.startsWith('http://127.0.0.1:8765/stream')
-                      ? directStreamUrl
-                      : buildForcedDownloadUrl(
-                          directStreamUrl,
-                          `${(filename.trim() || probe.title).replace(/\.[a-z0-9]{2,5}$/i, '')}.${activeFormat.container || 'mp4'}`
-                        )
-                  }
-                  download={`${(filename.trim() || probe.title).replace(/\.[a-z0-9]{2,5}$/i, '')}.${activeFormat.container || 'mp4'}`}
-                  title="Force direct file download via /api/download (no new tab)"
-                  className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-3 py-2 text-sm font-medium text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20 transition-colors whitespace-nowrap"
+                <button
+                  type="button"
+                  disabled={directSaving}
+                  onClick={async () => {
+                    if (directSaving) return;
+                    setDirectSaving(true);
+                    setDirectSaveError(null);
+                    try {
+                      const outName = `${(filename.trim() || probe.title).replace(/\.[a-z0-9]{2,5}$/i, '')}.${activeFormat.container || 'mp4'}`;
+                      await fetchDirectStreamAndSave(directStreamUrl, outName);
+                    } catch (err: any) {
+                      setDirectSaveError(
+                        err?.message || 'Could not download a valid playable stream directly in the browser.'
+                      );
+                    } finally {
+                      setDirectSaving(false);
+                    }
+                  }}
+                  title="Fetch stream directly in browser, verify size & format, and save as a file"
+                  className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-3 py-2 text-sm font-medium text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20 disabled:opacity-50 transition-colors whitespace-nowrap"
                 >
                   <Download className="h-4 w-4" />
-                  <span>Direct Save</span>
-                </a>
+                  <span>{directSaving ? 'Saving…' : 'Direct Save'}</span>
+                </button>
               )}
               {onOpenDub && selectedCategory !== 'image' && selectedCategory !== 'file' && (
                 <button

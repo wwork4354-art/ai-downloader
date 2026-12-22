@@ -1,6 +1,14 @@
 import type { DownloadJob, SegmentState, SpeedSample } from '../types';
-import { buildForcedDownloadUrl, triggerAnchorDownload } from './saveFile';
-import { isPcEngineStreamUrl } from './pcEngine';
+import {
+  MIN_VALID_MEDIA_BYTES,
+  getCorsProxyCandidates,
+  isInvalidMediaContentType,
+  isMediaFilename,
+  isPcEngineDownloadUrl,
+  isSameOriginUrl,
+  triggerAnchorDownload,
+  validateMediaBlob,
+} from './saveFile';
 
 interface TurboSegmentBuffer {
   index: number;
@@ -14,6 +22,7 @@ interface TurboSegmentBuffer {
 
 interface TurboSession {
   job: DownloadJob;
+  originalUrl: string;
   url: string;
   filename: string;
   mimeType: string;
@@ -26,7 +35,8 @@ interface TurboSession {
   cancelled: boolean;
   completed: boolean;
   backendAvailable: boolean;
-  usedProxy: boolean;
+  proxyCandidates: string[];
+  proxyIndex: number;
   lastSampleBytes: number;
   lastSampleTime: number;
   sampleTimer: number | null;
@@ -131,24 +141,62 @@ function concatUint8Arrays(chunks: Uint8Array[]): BlobPart[] {
   });
 }
 
-function finalizeBlob(session: TurboSession) {
-  session.completed = true;
+function failSession(session: TurboSession, message: string) {
+  stopSpeedSampler(session);
+  session.controllers.forEach((c) => c.abort());
+  session.controllers = [];
+  for (const seg of session.segments) {
+    seg.chunks = [];
+    seg.status = 'error';
+    seg.speedBps = 0;
+  }
+  session.completed = false;
+  session.job = {
+    ...session.job,
+    status: 'error',
+    speedBps: 0,
+    etaSec: null,
+    hasOutputFile: false,
+    blobUrl: undefined,
+    errorMessage: message,
+  };
+  emitUpdate(session);
+  activeSessions.delete(session.job.id);
+}
+
+async function finalizeBlob(session: TurboSession): Promise<void> {
   stopSpeedSampler(session);
   const allChunks: Uint8Array[] = [];
   for (const seg of [...session.segments].sort((a, b) => a.index - b.index)) {
     for (const c of seg.chunks) allChunks.push(c);
   }
+  const effectiveMime = session.mimeType || 'application/octet-stream';
   const blob = new Blob(concatUint8Arrays(allChunks), {
-    type: session.mimeType || 'application/octet-stream',
+    type: effectiveMime,
   });
+
+  // Release raw chunk arrays immediately to free RAM
+  for (const seg of session.segments) {
+    seg.chunks = [];
+  }
+
+  const validationError = await validateMediaBlob(blob, effectiveMime, session.filename);
+  if (session.cancelled) return;
+  if (validationError) {
+    if (switchToNextCorsProxy(session, validationError)) {
+      return;
+    }
+    failSession(session, validationError);
+    return;
+  }
+
+  session.completed = true;
   const existing = completedBlobUrls.get(session.job.id);
   if (existing) URL.revokeObjectURL(existing);
   const blobUrl = URL.createObjectURL(blob);
   completedBlobUrls.set(session.job.id, blobUrl);
 
-  // Release raw chunk arrays to free RAM
   for (const seg of session.segments) {
-    seg.chunks = [];
     seg.status = 'complete';
     seg.speedBps = 0;
   }
@@ -174,48 +222,59 @@ function finalizeBlob(session: TurboSession) {
   triggerAnchorDownload(blobUrl, session.filename);
 }
 
-function canSwitchToProxy(session: TurboSession): boolean {
-  if (session.usedProxy) return false;
-  if (session.url.startsWith('/') || session.url.startsWith('blob:') || isPcEngineStreamUrl(session.url)) {
-    return false;
-  }
-  try {
-    return new URL(session.url, window.location.origin).origin !== window.location.origin;
-  } catch {
-    return false;
-  }
-}
-
-function fallbackDirectBrowserDownload(session: TurboSession, reason: string) {
-  stopSpeedSampler(session);
-  session.controllers.forEach((c) => c.abort());
-  session.controllers = [];
-  session.completed = true;
+function switchToNextCorsProxy(session: TurboSession, reason: string): boolean {
+  const nextIdx = session.proxyIndex + 1;
+  if (nextIdx >= session.proxyCandidates.length) return false;
+  session.proxyIndex = nextIdx;
+  session.url = session.proxyCandidates[nextIdx];
+  session.segments = [];
+  session.mimeType = 'application/octet-stream';
+  session.totalBytes = 0;
+  session.supportsRanges = false;
   session.job = {
     ...session.job,
-    status: 'completed',
-    progress: 100,
+    totalBytes: 0,
+    downloadedBytes: 0,
+    progress: 0,
     speedBps: 0,
-    etaSec: 0,
-    resumable: false,
-    completedAt: Date.now(),
-    hasOutputFile: true,
     errorMessage: null,
-    segments: [],
   };
-  console.info(`[Salman Jatt Turbo] ${reason} — forcing attachment download via /api/download.`);
-  emitUpdate(session);
-  activeSessions.delete(session.job.id);
-  // NEVER open a new tab or inline player: route remote URLs through /api/download
-  // (Content-Disposition: attachment + Content-Type: application/octet-stream).
-  const isLocalOrPc =
-    session.url.startsWith('/') ||
-    session.url.startsWith('blob:') ||
-    isPcEngineStreamUrl(session.url);
-  const attachUrl = isLocalOrPc
-    ? session.url
-    : buildForcedDownloadUrl(session.url, session.filename);
-  triggerAnchorDownload(attachUrl, session.filename);
+  console.info(`[Salman Jatt Turbo] ${reason} — retrying via CORS proxy fallback #${nextIdx + 1}.`);
+  void runSession(session);
+  return true;
+}
+
+function handleDirectFallbackOrFail(session: TurboSession, reason: string) {
+  if (switchToNextCorsProxy(session, reason)) return;
+
+  // Only allow direct native anchor stream for local Express or PC Local Engine URLs
+  if (isSameOriginUrl(session.originalUrl) || isPcEngineDownloadUrl(session.originalUrl)) {
+    stopSpeedSampler(session);
+    session.controllers.forEach((c) => c.abort());
+    session.controllers = [];
+    session.completed = true;
+    session.job = {
+      ...session.job,
+      status: 'completed',
+      progress: 100,
+      speedBps: 0,
+      etaSec: 0,
+      resumable: false,
+      completedAt: Date.now(),
+      hasOutputFile: true,
+      errorMessage: null,
+      segments: [],
+    };
+    emitUpdate(session);
+    activeSessions.delete(session.job.id);
+    triggerAnchorDownload(session.originalUrl, session.filename);
+    return;
+  }
+
+  failSession(
+    session,
+    `${reason}. Could not verify a playable MP4/MP3 stream in the browser. Try another quality or use the PC Local Engine (yt-dlp).`
+  );
 }
 
 async function fetchSegment(session: TurboSession, seg: TurboSegmentBuffer): Promise<'done' | 'paused' | 'cors' | 'error'> {
@@ -258,8 +317,16 @@ async function fetchSegment(session: TurboSession, seg: TurboSegmentBuffer): Pro
       return 'cors';
     }
 
-    const ct = res.headers.get('content-type');
-    if (ct && !session.mimeType) session.mimeType = ct;
+    const ct = res.headers.get('content-type') || '';
+    if (ct) {
+      session.mimeType = ct;
+      if (isInvalidMediaContentType(ct, session.filename)) {
+        await res.body?.cancel().catch(() => {});
+        seg.status = 'error';
+        session.job.errorMessage = 'Server returned an HTML or non-media response instead of a playable file.';
+        return 'error';
+      }
+    }
 
     if (!res.body) {
       const buf = new Uint8Array(await res.arrayBuffer());
@@ -364,40 +431,39 @@ async function runSession(session: TurboSession): Promise<void> {
           const ct = rRes.headers.get('content-type');
           if (ct) mimeType = ct;
         } else if (!rRes.ok) {
-          if (canSwitchToProxy(session)) {
-            session.usedProxy = true;
-            session.url = buildForcedDownloadUrl(session.url, session.filename);
-            session.segments = [];
-            void runSession(session);
-            return;
-          }
-          fallbackDirectBrowserDownload(session, `Probe status ${rRes.status}`);
+          handleDirectFallbackOrFail(session, `Probe status ${rRes.status}`);
           return;
         }
       } catch {
-        // Cross-origin CORS blocked range/fetch -> retry same-origin /api/download proxy first so Blob download succeeds
-        if (canSwitchToProxy(session)) {
-          session.usedProxy = true;
-          session.url = buildForcedDownloadUrl(session.url, session.filename);
-          session.segments = [];
-          void runSession(session);
-          return;
-        }
-        fallbackDirectBrowserDownload(session, 'CORS blocked parallel fetch');
+        // Cross-origin CORS blocked range/fetch -> retry via public CORS proxy fallback
+        handleDirectFallbackOrFail(session, 'CORS blocked parallel fetch');
         return;
       }
     }
 
     if (session.paused || session.cancelled) return;
 
+    if (mimeType && isInvalidMediaContentType(mimeType, session.filename)) {
+      handleDirectFallbackOrFail(session, 'Server returned HTML or non-media Content-Type');
+      return;
+    }
+    if (isMediaFilename(session.filename) && totalBytes > 0 && totalBytes <= MIN_VALID_MEDIA_BYTES) {
+      handleDirectFallbackOrFail(session, 'Media file is too small (<= 100,000 bytes)');
+      return;
+    }
+
     session.totalBytes = totalBytes;
     session.supportsRanges = supportsRanges;
     session.mimeType = mimeType || 'application/octet-stream';
 
     if (supportsRanges && totalBytes > 0) {
-      // Cap huge files (>150 MB) to avoid exhausting browser RAM in Blob mode
+      // Cap huge files (>250 MB) to avoid exhausting browser RAM in Blob mode
       if (totalBytes > 250 * 1024 * 1024) {
-        fallbackDirectBrowserDownload(session, 'File >250MB streamed natively by browser');
+        if (isSameOriginUrl(session.originalUrl) || isPcEngineDownloadUrl(session.originalUrl)) {
+          handleDirectFallbackOrFail(session, 'File >250MB streamed natively by browser');
+          return;
+        }
+        failSession(session, 'File is over 250 MB; use the PC Local Engine (yt-dlp) to stream it straight to disk.');
         return;
       }
       const count = Math.min(session.connections, 16, Math.max(2, Math.ceil(totalBytes / (512 * 1024))));
@@ -452,32 +518,22 @@ async function runSession(session: TurboSession): Promise<void> {
   }
 
   if (results.includes('cors')) {
-    if (canSwitchToProxy(session)) {
-      session.usedProxy = true;
-      session.url = buildForcedDownloadUrl(session.url, session.filename);
-      session.segments = [];
-      session.job = { ...session.job, totalBytes: 0, downloadedBytes: 0, progress: 0 };
-      void runSession(session);
-      return;
-    }
-    fallbackDirectBrowserDownload(session, 'Server blocked range or CORS');
+    handleDirectFallbackOrFail(session, 'Server blocked range or CORS');
     return;
   }
 
   if (results.includes('error')) {
-    stopSpeedSampler(session);
-    session.job = {
-      ...session.job,
-      status: 'error',
-      speedBps: 0,
-      etaSec: null,
-      errorMessage: 'Download interrupted. Click Retry to resume or open directly.',
-    };
-    emitUpdate(session);
+    if (switchToNextCorsProxy(session, session.job.errorMessage || 'Stream fetch failed')) {
+      return;
+    }
+    failSession(
+      session,
+      session.job.errorMessage || 'Download interrupted. Click Retry or try another quality.'
+    );
     return;
   }
 
-  finalizeBlob(session);
+  await finalizeBlob(session);
 }
 
 export function startTurboDownload(
@@ -486,8 +542,11 @@ export function startTurboDownload(
   backendAvailable = true
 ): void {
   const url = initialJob.resolvedUrl || initialJob.url;
+  const proxyCandidates =
+    isSameOriginUrl(url) || isPcEngineDownloadUrl(url) ? [] : getCorsProxyCandidates(url);
   const session: TurboSession = {
     job: { ...initialJob, status: 'probing', localOnly: true },
+    originalUrl: url,
     url,
     filename: initialJob.filename,
     mimeType: initialJob.mimeType || 'application/octet-stream',
@@ -500,7 +559,8 @@ export function startTurboDownload(
     cancelled: false,
     completed: false,
     backendAvailable,
-    usedProxy: false,
+    proxyCandidates,
+    proxyIndex: -1,
     lastSampleBytes: 0,
     lastSampleTime: Date.now(),
     sampleTimer: null,

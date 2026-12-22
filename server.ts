@@ -227,6 +227,21 @@ async function runHttpSegment(
     throw new Error('Response body is empty.');
   }
 
+  const segCt = (response.headers.get('content-type') || '').toLowerCase();
+  if (segCt.includes('text/html') && !/\.html?$/i.test(job.filename)) {
+    await response.body.cancel().catch(() => {});
+    throw new Error('Upstream returned an HTML page instead of a playable media file.');
+  }
+  if (
+    (job.category === 'video' || job.category === 'audio') &&
+    /^(text\/plain|application\/json|application\/xml|text\/xml|application\/xhtml\+xml|application\/vnd\.apple\.mpegurl|application\/x-mpegurl|application\/dash\+xml)/i.test(
+      segCt
+    )
+  ) {
+    await response.body.cancel().catch(() => {});
+    throw new Error(`Upstream returned non-media Content-Type (${segCt.split(';')[0]}).`);
+  }
+
   const flags = response.status === 206 && existingSize > 0 ? 'a' : 'w';
   if (flags === 'w') {
     seg.downloaded = 0;
@@ -582,6 +597,40 @@ async function startJobExecution(job: InternalJob) {
     }
 
     const stat = fs.statSync(finalDest);
+    if (job.category === 'video' || job.category === 'audio') {
+      if (stat.size <= 100000) {
+        fs.rmSync(finalDest, { force: true });
+        throw new Error(
+          'Downloaded media is too small (100 KB or less) and would play blank in VLC. Try another quality or use the PC Local Engine (yt-dlp).'
+        );
+      }
+      const fd = fs.openSync(finalDest, 'r');
+      const head = Buffer.alloc(64);
+      const bytesRead = fs.readSync(fd, head, 0, 64, 0);
+      fs.closeSync(fd);
+      const headText = head.subarray(0, bytesRead).toString('utf8').trimStart().toLowerCase();
+      if (
+        headText.startsWith('<!doctype') ||
+        headText.startsWith('<html') ||
+        headText.startsWith('<?xml') ||
+        headText.startsWith('<error') ||
+        headText.startsWith('{') ||
+        headText.startsWith('[') ||
+        headText.startsWith('#extm3u')
+      ) {
+        fs.rmSync(finalDest, { force: true });
+        throw new Error('Downloaded file contains an HTML/XML/JSON error page instead of playable media.');
+      }
+      if (/\.(mp4|m4a|mov|m4v)$/i.test(finalName) && bytesRead >= 8) {
+        const box = head.subarray(4, 8).toString('ascii');
+        if (!['ftyp', 'moov', 'mdat', 'free', 'wide', 'skip', 'styp'].includes(box)) {
+          fs.rmSync(finalDest, { force: true });
+          throw new Error(
+            'Downloaded file is not a valid MP4/M4A video container. Try another quality or use the PC Local Engine (yt-dlp).'
+          );
+        }
+      }
+    }
     job.outputPath = finalDest;
     job.totalBytes = stat.size;
     job.downloadedBytes = stat.size;
@@ -978,96 +1027,6 @@ async function startServer() {
     stream.pipe(res);
   });
 
-  // Safe same-origin forced-download proxy (IDM-style: never plays inline, always downloads as attachment)
-  const handleForcedDownloadProxy = async (req: express.Request, res: express.Response) => {
-    const rawUrl = String(req.query.url || '').trim();
-    if (!rawUrl) {
-      return res.status(400).json({ error: 'Missing url query parameter.' });
-    }
-    const rawFilename = String(req.query.filename || 'video.mp4').trim();
-    const safeBase = sanitizeFilename(rawFilename, 'video.mp4');
-    const safeName = /\.[a-z0-9]{2,5}$/i.test(safeBase) ? safeBase : `${safeBase}.mp4`;
-
-    const abortCtrl = new AbortController();
-    req.on('close', () => {
-      if (!res.writableEnded) abortCtrl.abort();
-    });
-
-    try {
-      const headers: Record<string, string> = {};
-      if (typeof req.headers.range === 'string' && /^bytes=\d*-\d*$/i.test(req.headers.range.trim())) {
-        headers.Range = req.headers.range.trim();
-      }
-      const { response } = await safeFetch(
-        rawUrl,
-        { method: 'GET', headers, signal: abortCtrl.signal },
-        6,
-        30000
-      );
-
-      if (!response.ok && response.status !== 206) {
-        await response.body?.cancel().catch(() => {});
-        return res.status(response.status >= 400 ? response.status : 502).json({
-          error: `Upstream server returned HTTP ${response.status}.`,
-        });
-      }
-
-      const ct = (response.headers.get('content-type') || 'application/octet-stream').toLowerCase();
-      if (ct.includes('text/html') && !/\.html?$/i.test(safeName)) {
-        await response.body?.cancel().catch(() => {});
-        return res.status(502).json({ error: 'Upstream returned an HTML page instead of a downloadable file.' });
-      }
-
-      res.status(response.status);
-      // Force application/octet-stream + attachment so Chrome saves directly to PC Downloads
-      res.setHeader('Content-Type', 'application/octet-stream');
-      res.setHeader(
-        'Content-Disposition',
-        `attachment; filename="${safeName.replace(/"/g, '')}"; filename*=UTF-8''${encodeURIComponent(safeName)}`
-      );
-      res.setHeader('X-Content-Type-Options', 'nosniff');
-      res.setHeader('Cache-Control', 'no-store');
-      res.setHeader('Access-Control-Expose-Headers', 'Content-Disposition, Content-Length, Content-Range, Accept-Ranges');
-
-      const cl = response.headers.get('content-length');
-      if (cl) res.setHeader('Content-Length', cl);
-      const ar = response.headers.get('accept-ranges');
-      if (ar) res.setHeader('Accept-Ranges', ar);
-      const cr = response.headers.get('content-range');
-      if (cr) res.setHeader('Content-Range', cr);
-
-      if (!response.body) {
-        return res.end();
-      }
-
-      const reader = response.body.getReader();
-      while (true) {
-        if (abortCtrl.signal.aborted) {
-          await reader.cancel().catch(() => {});
-          break;
-        }
-        const { done, value } = await reader.read();
-        if (done) break;
-        if (value && value.byteLength > 0) {
-          const canContinue = res.write(Buffer.from(value));
-          if (!canContinue) {
-            await new Promise<void>((resolve) => res.once('drain', resolve));
-          }
-        }
-      }
-      if (!res.writableEnded) res.end();
-    } catch (err: any) {
-      if (res.headersSent) {
-        res.destroy();
-        return;
-      }
-      if (err?.name === 'AbortError') return;
-      res.status(400).json({ error: err?.message || 'Unable to proxy download.' });
-    }
-  };
-
-  app.get('/api/download', handleForcedDownloadProxy);
-  app.get('/api/proxy-download', handleForcedDownloadProxy);
 
   // Real local media converter powered by server-side FFmpeg (streaming upload)
   app.post('/api/convert', async (req, res) => {
