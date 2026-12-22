@@ -48,6 +48,7 @@ import {
 } from './lib/pcEngine';
 import {
   cancelTurboDownload,
+  getTurboBlobUrl,
   hasActiveTurboSession,
   pauseAllTurboDownloads,
   pauseTurboDownload,
@@ -55,6 +56,7 @@ import {
   resumeTurboDownload,
   startTurboDownload,
 } from './lib/turboDownloader';
+import { saveJobToDevice } from './lib/saveFile';
 
 const SETTINGS_STORAGE_KEY = 'velograb.settings.v1';
 const LOCAL_JOBS_STORAGE_KEY = 'salmanjatt.localJobs.v1';
@@ -137,6 +139,8 @@ export default function App() {
   const grabberRef = useRef<HTMLInputElement | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const autoProbedRef = useRef(false);
+  const initializedServerJobsRef = useRef(false);
+  const autoSavedJobIdsRef = useRef<Set<string>>(new Set());
 
   const isOnline = useOnlineStatus();
 
@@ -265,6 +269,50 @@ export default function App() {
       if (pollTimer !== null) window.clearInterval(pollTimer);
     };
   }, [backendAvailable]);
+
+  const handleSaveJob = async (job: DownloadJob) => {
+    try {
+      const mode = await saveJobToDevice(job, getTurboBlobUrl(job.id));
+      if (mode === 'opened') {
+        showToast(`Opened ${job.filename} (save via browser menu if blocked by CORS)`);
+      } else {
+        showToast(`Saving to Downloads: ${job.filename}`);
+      }
+    } catch (err: any) {
+      showToast(err?.message || 'Could not save file to device.', 'error');
+    }
+  };
+
+  // Automatically save server-managed downloads to PC Downloads folder as soon as they finish
+  useEffect(() => {
+    if (jobs.length === 0) return;
+    if (!initializedServerJobsRef.current) {
+      initializedServerJobsRef.current = true;
+      const now = Date.now();
+      for (const j of jobs) {
+        if (j.status === 'completed' && (!j.completedAt || now - j.completedAt > 8000)) {
+          autoSavedJobIdsRef.current.add(j.id);
+        }
+      }
+    }
+
+    for (const j of jobs) {
+      if (
+        j.status === 'completed' &&
+        j.hasOutputFile &&
+        !autoSavedJobIdsRef.current.has(j.id)
+      ) {
+        autoSavedJobIdsRef.current.add(j.id);
+        void saveJobToDevice(j)
+          .then(() => {
+            showToast(`Saved to Downloads: ${j.filename}`);
+          })
+          .catch(() => {
+            showToast(`Click the green download icon to save ${j.filename}`, 'error');
+          });
+      }
+    }
+  }, [jobs]);
 
   const handleUpdateSettings = (next: AppSettings) => {
     setSettings(next);
@@ -473,6 +521,13 @@ export default function App() {
       if (hasUrl && payload.startImmediately) {
         startTurboDownload(localJob, (updated) => {
           setLocalJobs((prev) => prev.map((j) => (j.id === updated.id ? updated : j)));
+          if (
+            updated.status === 'completed' &&
+            !autoSavedJobIdsRef.current.has(updated.id)
+          ) {
+            autoSavedJobIdsRef.current.add(updated.id);
+            showToast(`Saved to Downloads: ${updated.filename}`);
+          }
         });
         showToast(`Starting Turbo download: ${payload.filename}`);
       } else if (hasUrl) {
@@ -571,26 +626,38 @@ export default function App() {
           formatLabel: matchFmt?.shortLabel || options.formatLabel,
           container: matchFmt?.container || options.container,
           thumbnailUrl: probed.thumbnailUrl,
-          status: resolvedUrl ? 'completed' : 'error',
+          status: resolvedUrl ? 'probing' : 'error',
           totalBytes: matchFmt?.sizeBytes || probed.contentLength || 0,
-          downloadedBytes: resolvedUrl ? matchFmt?.sizeBytes || probed.contentLength || 0 : 0,
-          progress: resolvedUrl ? 100 : 0,
+          downloadedBytes: 0,
+          progress: 0,
           speedBps: 0,
-          etaSec: resolvedUrl ? 0 : null,
-          connections: 1,
-          resumable: false,
+          etaSec: null,
+          connections: Math.min(16, Math.max(1, options.connections || settings.maxConnections)),
+          resumable: Boolean(resolvedUrl),
           segments: [],
           speedHistory: [],
           createdAt: now,
           updatedAt: now,
-          completedAt: resolvedUrl ? now : null,
+          completedAt: null,
           errorMessage: resolvedUrl ? null : 'No direct stream URL extracted.',
           engine: 'direct-http',
-          hasOutputFile: Boolean(resolvedUrl),
+          hasOutputFile: false,
           localOnly: true,
         };
         setLocalJobs((prev) => [localJob, ...prev]);
-        if (resolvedUrl) added++;
+        if (resolvedUrl) {
+          added++;
+          startTurboDownload(localJob, (updated) => {
+            setLocalJobs((prev) => prev.map((j) => (j.id === updated.id ? updated : j)));
+            if (
+              updated.status === 'completed' &&
+              !autoSavedJobIdsRef.current.has(updated.id)
+            ) {
+              autoSavedJobIdsRef.current.add(updated.id);
+              showToast(`Saved to Downloads: ${updated.filename}`);
+            }
+          });
+        }
       } catch {
         // Continue queuing valid entries
       }
@@ -1008,6 +1075,7 @@ export default function App() {
                   setDubUrl('');
                   setActiveView('dub');
                 }}
+                onSave={(job) => void handleSaveJob(job)}
               />
             </>
           )}
@@ -1066,6 +1134,7 @@ export default function App() {
             setDubUrl('');
             setActiveView('dub');
           }}
+          onSave={(job) => void handleSaveJob(job)}
         />
       )}
 

@@ -26,6 +26,7 @@ interface InspectorModalProps {
   onRetry: (id: string) => void;
   onDelete: (id: string) => void;
   onDubJob?: (job: DownloadJob) => void;
+  onSave?: (job: DownloadJob) => void;
 }
 
 function SpeedSparkline({ samples }: { samples: DownloadJob['speedHistory'] }) {
@@ -81,6 +82,7 @@ export function InspectorModal({
   onRetry,
   onDelete,
   onDubJob,
+  onSave,
 }: InspectorModalProps) {
   const meta = getPlatformMeta(job.platform);
   const safeExternal = isSafeExternalUrl(job.url);
@@ -320,7 +322,7 @@ export function InspectorModal({
                 <span>Retry</span>
               </button>
             )}
-            {job.status === 'completed' && job.hasOutputFile && (
+            {job.status === 'completed' && (job.hasOutputFile || job.blobUrl || job.resolvedUrl || !job.localOnly) && (
               <>
                 {onDubJob && job.category !== 'image' && (
                   <button
@@ -335,20 +337,29 @@ export function InspectorModal({
                     <span>Listen in Language</span>
                   </button>
                 )}
-                <a
-                  href={
-                    job.localOnly && (job.blobUrl || job.resolvedUrl)
-                      ? job.blobUrl || job.resolvedUrl!
-                      : `/api/downloads/${encodeURIComponent(job.id)}/file`
-                  }
-                  target={job.localOnly && !job.blobUrl ? '_blank' : undefined}
-                  rel={job.localOnly && !job.blobUrl ? 'noopener noreferrer' : undefined}
-                  download={job.filename}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-emerald-700 transition-colors"
-                >
-                  <ArrowDownToLine className="h-3.5 w-3.5" />
-                  <span>Save File</span>
-                </a>
+                {onSave ? (
+                  <button
+                    type="button"
+                    onClick={() => onSave(job)}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-emerald-700 transition-colors"
+                  >
+                    <ArrowDownToLine className="h-3.5 w-3.5" />
+                    <span>Save File</span>
+                  </button>
+                ) : (
+                  <a
+                    href={
+                      job.localOnly && (job.blobUrl || job.resolvedUrl)
+                        ? job.blobUrl || job.resolvedUrl!
+                        : `/api/downloads/${encodeURIComponent(job.id)}/file`
+                    }
+                    download={job.filename}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-emerald-700 transition-colors"
+                  >
+                    <ArrowDownToLine className="h-3.5 w-3.5" />
+                    <span>Save File</span>
+                  </a>
+                )}
               </>
             )}
           </div>

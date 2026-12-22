@@ -36,6 +36,7 @@ interface QueueTableProps {
   onClearCompleted: () => void;
   onFocusGrabber: () => void;
   onDubJob?: (job: DownloadJob) => void;
+  onSave?: (job: DownloadJob) => void;
 }
 
 type SortKey = 'newest' | 'name' | 'size' | 'progress' | 'status';
@@ -108,6 +109,7 @@ export function QueueTable({
   onClearCompleted,
   onFocusGrabber,
   onDubJob,
+  onSave,
 }: QueueTableProps) {
   const [sortKey, setSortKey] = useState<SortKey>('newest');
   const [sortAsc, setSortAsc] = useState(false);
@@ -384,7 +386,7 @@ export function QueueTable({
                             <RotateCcw className="h-3.5 w-3.5" />
                           </button>
                         )}
-                        {job.status === 'completed' && job.hasOutputFile && (
+                        {job.status === 'completed' && (job.hasOutputFile || job.blobUrl || job.resolvedUrl || !job.localOnly) && (
                           <>
                             {onDubJob && job.category !== 'image' && (
                               <button
@@ -396,20 +398,30 @@ export function QueueTable({
                                 <Languages className="h-3.5 w-3.5" />
                               </button>
                             )}
-                            <a
-                              href={
-                                job.localOnly && (job.blobUrl || job.resolvedUrl)
-                                  ? job.blobUrl || job.resolvedUrl!
-                                  : `/api/downloads/${encodeURIComponent(job.id)}/file`
-                              }
-                              target={job.localOnly && !job.blobUrl ? '_blank' : undefined}
-                              rel={job.localOnly && !job.blobUrl ? 'noopener noreferrer' : undefined}
-                              download={job.filename}
-                              title="Save file to device"
-                              className="rounded-md p-1.5 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/10 transition-colors"
-                            >
-                              <ArrowDownToLine className="h-3.5 w-3.5" />
-                            </a>
+                            {onSave ? (
+                              <button
+                                type="button"
+                                onClick={() => onSave(job)}
+                                title="Save file to Downloads folder"
+                                aria-label={`Save ${job.filename}`}
+                                className="rounded-md p-1.5 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/10 transition-colors"
+                              >
+                                <ArrowDownToLine className="h-3.5 w-3.5" />
+                              </button>
+                            ) : (
+                              <a
+                                href={
+                                  job.localOnly && (job.blobUrl || job.resolvedUrl)
+                                    ? job.blobUrl || job.resolvedUrl!
+                                    : `/api/downloads/${encodeURIComponent(job.id)}/file`
+                                }
+                                download={job.filename}
+                                title="Save file to Downloads folder"
+                                className="rounded-md p-1.5 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/10 transition-colors"
+                              >
+                                <ArrowDownToLine className="h-3.5 w-3.5" />
+                              </a>
+                            )}
                           </>
                         )}
                         <button

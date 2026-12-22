@@ -1,5 +1,6 @@
 import type { DownloadJob, SegmentState, SpeedSample } from '../types';
-import { triggerClientDownload } from './clientExtractor';
+import { triggerAnchorDownload } from './saveFile';
+import { isPcEngineStreamUrl } from './pcEngine';
 
 interface TurboSegmentBuffer {
   index: number;
@@ -167,14 +168,8 @@ function finalizeBlob(session: TurboSession) {
   emitUpdate(session);
   activeSessions.delete(session.job.id);
 
-  // Automatically trigger browser save once finished
-  const a = document.createElement('a');
-  a.href = blobUrl;
-  a.download = session.filename;
-  a.style.display = 'none';
-  document.body.appendChild(a);
-  a.click();
-  window.setTimeout(() => a.remove(), 1200);
+  // Automatically trigger real browser file save straight to PC Downloads folder
+  triggerAnchorDownload(blobUrl, session.filename, false);
 }
 
 function fallbackDirectBrowserDownload(session: TurboSession, reason: string) {
@@ -198,7 +193,18 @@ function fallbackDirectBrowserDownload(session: TurboSession, reason: string) {
   console.info(`[Salman Jatt Turbo] ${reason} — falling back to direct browser download.`);
   emitUpdate(session);
   activeSessions.delete(session.job.id);
-  triggerClientDownload(session.url, session.filename);
+  // PC Local Engine & same-origin URLs include Content-Disposition: attachment so
+  // direct anchor click saves straight to Downloads without opening a blank tab.
+  let sameOrigin = session.url.startsWith('/');
+  if (!sameOrigin) {
+    try {
+      sameOrigin = new URL(session.url, window.location.origin).origin === window.location.origin;
+    } catch {
+      sameOrigin = false;
+    }
+  }
+  const canDirectAttach = sameOrigin || isPcEngineStreamUrl(session.url);
+  triggerAnchorDownload(session.url, session.filename, !canDirectAttach);
 }
 
 async function fetchSegment(session: TurboSession, seg: TurboSegmentBuffer): Promise<'done' | 'paused' | 'cors' | 'error'> {

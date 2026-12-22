@@ -1982,13 +1982,25 @@ export async function extractMediaClient(
 /**
  * Triggers a safe browser download via anchor click (avoids window.open).
  */
-export function triggerClientDownload(url: string, filename: string): void {
+export function triggerClientDownload(
+  url: string,
+  filename: string,
+  openInNewTab = false
+): void {
+  const safeName = (filename || 'salman-jatt-download')
+    .replace(/[<>:"/\\|?*\x00-\x1f]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/\.+$/, '') || 'salman-jatt-download';
   const a = document.createElement('a');
   a.href = url;
-  a.download = filename;
-  a.rel = 'noopener noreferrer';
-  a.target = '_blank';
+  a.download = safeName;
+  if (openInNewTab) {
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer';
+  }
+  a.style.display = 'none';
   document.body.appendChild(a);
   a.click();
-  window.setTimeout(() => a.remove(), 250);
+  window.setTimeout(() => a.remove(), 1500);
 }
