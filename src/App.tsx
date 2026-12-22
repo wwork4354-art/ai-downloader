@@ -41,6 +41,12 @@ import { useOnlineStatus } from './hooks/useOnlineStatus';
 import { isBackendUnavailable, safeReadJson } from './lib/http';
 import { extractMediaClient } from './lib/clientExtractor';
 import {
+  checkPcEngine,
+  isPcEngineStreamUrl,
+  probeViaPcEngine,
+  type PcEngineStatus,
+} from './lib/pcEngine';
+import {
   cancelTurboDownload,
   hasActiveTurboSession,
   pauseAllTurboDownloads,
@@ -107,6 +113,11 @@ export default function App() {
   const [jobs, setJobs] = useState<DownloadJob[]>([]);
   const [localJobs, setLocalJobs] = useState<DownloadJob[]>(() => loadLocalJobs());
   const [backendAvailable, setBackendAvailable] = useState<boolean>(true);
+  const [pcEngineStatus, setPcEngineStatus] = useState<PcEngineStatus>({
+    online: false,
+    checkedAt: 0,
+  });
+  const [checkingPcEngine, setCheckingPcEngine] = useState<boolean>(false);
   const [search, setSearch] = useState('');
   const [urlInput, setUrlInput] = useState('');
   const [probing, setProbing] = useState(false);
@@ -167,6 +178,30 @@ export default function App() {
       .catch(() => {
         setBackendAvailable(false);
       });
+  }, []);
+
+  const refreshPcEngine = async (showNotice = false): Promise<PcEngineStatus> => {
+    setCheckingPcEngine(true);
+    try {
+      const status = await checkPcEngine(1500);
+      setPcEngineStatus(status);
+      if (showNotice) {
+        showToast(
+          status.online
+            ? 'PC Local Engine connected on 127.0.0.1:8765'
+            : 'PC Local Engine not detected on 127.0.0.1:8765',
+          status.online ? 'info' : 'error'
+        );
+      }
+      return status;
+    } finally {
+      setCheckingPcEngine(false);
+    }
+  };
+
+  // Detect optional PC Local Engine (yt-dlp on http://127.0.0.1:8765) on boot
+  useEffect(() => {
+    void refreshPcEngine(false);
   }, []);
 
   // Live SSE updates for download queue (skipped when running on static hosting)
@@ -256,7 +291,27 @@ export default function App() {
     setProbing(true);
     setActiveView('downloads');
     try {
-      // Try backend /api/probe first if available
+      // Check PC Local Engine (http://127.0.0.1:8765) first when available
+      let pcOnline = pcEngineStatus.online;
+      if (!pcOnline && Date.now() - pcEngineStatus.checkedAt > 10000) {
+        const checked = await checkPcEngine(1000);
+        setPcEngineStatus(checked);
+        pcOnline = checked.online;
+      }
+      if (pcOnline) {
+        try {
+          const pcResult = await probeViaPcEngine(target);
+          if (pcResult) {
+            setProbeResult(pcResult);
+            return;
+          }
+        } catch {
+          // PC engine became unreachable — mark offline and fall through cleanly
+          setPcEngineStatus({ online: false, checkedAt: Date.now() });
+        }
+      }
+
+      // Try backend /api/probe next if available
       if (backendAvailable) {
         try {
           const res = await fetch('/api/probe', {
@@ -427,7 +482,7 @@ export default function App() {
       }
     };
 
-    if (!backendAvailable) {
+    if (!backendAvailable || isPcEngineStreamUrl(payload.resolvedUrl)) {
       createLocalJob();
       return;
     }
@@ -848,6 +903,12 @@ export default function App() {
                     })}
                   </div>
                   <div className="flex flex-wrap items-center gap-3 shrink-0">
+                    {pcEngineStatus.online && (
+                      <span className="inline-flex items-center gap-1.5 rounded-md border border-emerald-500/35 bg-emerald-500/12 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300 whitespace-nowrap">
+                        <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                        <span>PC Engine Connected</span>
+                      </span>
+                    )}
                     <span className="inline-flex items-center gap-1 font-mono tabular-nums text-blue-600 dark:text-blue-400 whitespace-nowrap">
                       <Zap className="h-3.5 w-3.5" />
                       Turbo {settings.maxConnections}×
@@ -881,7 +942,7 @@ export default function App() {
                 <ProbePanel
                   probe={probeResult}
                   defaultConnections={settings.maxConnections}
-                  ytdlpAvailable={Boolean(capabilities?.ytdlpAvailable)}
+                  ytdlpAvailable={Boolean(capabilities?.ytdlpAvailable || pcEngineStatus.online)}
                   initialCategory={preferredCategory}
                   initialQuality={preferredQuality}
                   onClose={() => {
@@ -960,7 +1021,13 @@ export default function App() {
             />
           )}
 
-          {activeView === 'integration' && <IntegrationView />}
+          {activeView === 'integration' && (
+            <IntegrationView
+              pcEngineStatus={pcEngineStatus}
+              checkingPcEngine={checkingPcEngine}
+              onRecheckPcEngine={() => void refreshPcEngine(true)}
+            />
+          )}
 
           {activeView === 'converter' && (
             <ConverterView

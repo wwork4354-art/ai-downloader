@@ -76,7 +76,9 @@ function buildContentScript(appOrigin: string): string {
       }
       .\${WRAP_CLASS} .sj-menu {
         margin-top: 6px;
-        min-width: 222px;
+        min-width: 240px;
+        max-height: 75vh;
+        overflow-y: auto;
         border-radius: 10px;
         border: 1px solid rgba(51, 65, 85, 0.9);
         background: rgba(15, 23, 42, 0.97);
@@ -89,12 +91,17 @@ function buildContentScript(appOrigin: string): string {
         display: block;
       }
       .\${WRAP_CLASS} .sj-menu-title {
-        padding: 5px 9px 4px;
+        padding: 6px 9px 3px;
         font-size: 10px;
-        font-weight: 600;
-        letter-spacing: 0.04em;
+        font-weight: 700;
+        letter-spacing: 0.05em;
         color: #94a3b8;
         text-transform: uppercase;
+      }
+      .\${WRAP_CLASS} .sj-menu-sep {
+        height: 1px;
+        margin: 4px 6px;
+        background: rgba(51, 65, 85, 0.7);
       }
       .\${WRAP_CLASS} .sj-item {
         width: 100%;
@@ -149,14 +156,34 @@ function buildContentScript(appOrigin: string): string {
   let wrap = null;
   let hideTimer = null;
 
-  const MENU_OPTIONS = [
-    { label: 'Movie / Video 4K', meta: '2160p MP4', mode: 'video', quality: '2160p' },
-    { label: 'Full HD Video', meta: '1080p MP4', mode: 'video', quality: '1080p' },
-    { label: 'HD Video', meta: '720p MP4', mode: 'video', quality: '720p' },
-    { label: 'Song / Audio MP3', meta: '320 kbps', mode: 'audio', quality: 'audio_320' },
-    { label: 'Cover Thumbnail', meta: 'Image', mode: 'image', quality: 'image_orig' },
-    { label: 'Listen in English', meta: 'Dub Audio', mode: 'dub', quality: '', lang: 'en-US' },
-    { label: 'Listen in Any Language', meta: '18+ Langs', mode: 'dub', quality: '', lang: 'ur-PK' },
+  const MENU_GROUPS = [
+    {
+      title: 'Video Quality',
+      items: [
+        { label: '4K', meta: '2160p MP4', mode: 'video', quality: '2160p' },
+        { label: 'Full HD', meta: '1080p MP4', mode: 'video', quality: '1080p' },
+        { label: 'HD', meta: '720p MP4', mode: 'video', quality: '720p' },
+        { label: 'Standard', meta: '480p MP4', mode: 'video', quality: '480p' },
+        { label: 'Data Saver', meta: '360p MP4', mode: 'video', quality: '360p' },
+        { label: 'Low', meta: '240p MP4', mode: 'video', quality: '240p' },
+        { label: '144p MP4', meta: '144p MP4', mode: 'video', quality: '144p' },
+      ],
+    },
+    {
+      title: 'Audio Quality',
+      items: [
+        { label: 'High Audio', meta: '320kbps MP3', mode: 'audio', quality: 'audio_320' },
+        { label: 'Standard Audio', meta: '128kbps MP3', mode: 'audio', quality: 'audio_128' },
+      ],
+    },
+    {
+      title: 'More',
+      items: [
+        { label: 'Cover Thumbnail', meta: 'Image', mode: 'image', quality: 'image_orig' },
+        { label: 'Listen in English', meta: 'Dub Audio', mode: 'dub', quality: '', lang: 'en-US' },
+        { label: 'Listen in Any Language', meta: '18+ Langs', mode: 'dub', quality: '', lang: 'ur-PK' },
+      ],
+    },
   ];
 
   function ensureOverlay() {
@@ -193,31 +220,38 @@ function buildContentScript(appOrigin: string): string {
     const menu = document.createElement('div');
     menu.className = 'sj-menu';
 
-    const heading = document.createElement('div');
-    heading.className = 'sj-menu-title';
-    heading.textContent = 'Download from this video';
-    menu.appendChild(heading);
+    MENU_GROUPS.forEach((group, gIdx) => {
+      if (gIdx > 0) {
+        const sep = document.createElement('div');
+        sep.className = 'sj-menu-sep';
+        menu.appendChild(sep);
+      }
+      const heading = document.createElement('div');
+      heading.className = 'sj-menu-title';
+      heading.textContent = group.title;
+      menu.appendChild(heading);
 
-    for (const opt of MENU_OPTIONS) {
-      const item = document.createElement('button');
-      item.type = 'button';
-      item.className = 'sj-item';
-      const labelEl = document.createElement('span');
-      labelEl.textContent = opt.label;
-      const metaEl = document.createElement('span');
-      metaEl.className = 'meta';
-      metaEl.textContent = opt.meta;
-      item.appendChild(labelEl);
-      item.appendChild(metaEl);
-      item.addEventListener('click', (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        const url = activeVideo ? resolveTargetUrl(activeVideo) : location.href;
-        wrap.classList.remove('open');
-        openInSalmanJatt(url, opt.mode, opt.quality, opt.lang);
-      });
-      menu.appendChild(item);
-    }
+      for (const opt of group.items) {
+        const item = document.createElement('button');
+        item.type = 'button';
+        item.className = 'sj-item';
+        const labelEl = document.createElement('span');
+        labelEl.textContent = opt.label;
+        const metaEl = document.createElement('span');
+        metaEl.className = 'meta';
+        metaEl.textContent = opt.meta;
+        item.appendChild(labelEl);
+        item.appendChild(metaEl);
+        item.addEventListener('click', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          const url = activeVideo ? resolveTargetUrl(activeVideo) : location.href;
+          wrap.classList.remove('open');
+          openInSalmanJatt(url, opt.mode, opt.quality, opt.lang);
+        });
+        menu.appendChild(item);
+      }
+    });
 
     bar.addEventListener('click', (e) => {
       e.preventDefault();
@@ -492,10 +526,22 @@ function buildPopupHtml(): string {
   <h1><span class="badge">SJ</span>Salman Jatt</h1>
   <p>Grab the playing song, movie, or translated audio from this tab.</p>
   <div id="urlBox" class="url">Detecting current tab…</div>
+  <select id="qualitySelect" style="width:100%;margin-bottom:8px;padding:7px 8px;border-radius:7px;border:1px solid #334155;background:#111827;color:#f1f5f9;font-size:12px;">
+    <option value="video|2160p">4K (2160p MP4)</option>
+    <option value="video|1080p" selected>Full HD (1080p MP4)</option>
+    <option value="video|720p">HD (720p MP4)</option>
+    <option value="video|480p">Standard (480p MP4)</option>
+    <option value="video|360p">Data Saver (360p MP4)</option>
+    <option value="video|240p">Low (240p MP4)</option>
+    <option value="video|144p">144p MP4</option>
+    <option value="audio|audio_320">High Audio (320kbps MP3)</option>
+    <option value="audio|audio_128">Standard Audio (128kbps MP3)</option>
+  </select>
   <div class="grid">
-    <button id="btn4k" class="primary" type="button">Movie / Video (4K / 1080p)</button>
-    <button id="btnMp3" class="secondary" type="button">Song (MP3)</button>
-    <button id="btnImg" class="secondary" type="button">Thumbnail</button>
+    <button id="btn4k" class="primary" type="button">Download Selected Quality</button>
+    <button id="btnMp3" class="secondary" type="button">MP3 320k</button>
+    <button id="btnMp3Low" class="secondary" type="button">MP3 128k</button>
+    <button id="btnImg" class="secondary" type="button" style="grid-column: span 2;">Cover Thumbnail</button>
     <button id="btnDub" class="accent" type="button">Listen in English / Any Language</button>
   </div>
   <label style="display:flex;align-items:center;gap:8px;margin-top:12px;padding-top:10px;border-top:1px solid #1f2937;font-size:11px;color:#cbd5e1;cursor:pointer;">
@@ -513,8 +559,10 @@ function buildPopupJs(appOrigin: string): string {
 const urlBox = document.getElementById('urlBox');
 const btn4k = document.getElementById('btn4k');
 const btnMp3 = document.getElementById('btnMp3');
+const btnMp3Low = document.getElementById('btnMp3Low');
 const btnImg = document.getElementById('btnImg');
 const btnDub = document.getElementById('btnDub');
+const qualitySelect = document.getElementById('qualitySelect');
 const autoGrabToggle = document.getElementById('autoGrabToggle');
 let currentUrl = '';
 
@@ -546,12 +594,19 @@ chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
   urlBox.textContent = valid ? currentUrl : 'Open a YouTube, video, or song webpage first.';
   btn4k.disabled = !valid;
   btnMp3.disabled = !valid;
+  if (btnMp3Low) btnMp3Low.disabled = !valid;
   btnImg.disabled = !valid;
   btnDub.disabled = !valid;
+  if (qualitySelect) qualitySelect.disabled = !valid;
 });
 
-btn4k.addEventListener('click', () => send('video', '2160p'));
+btn4k.addEventListener('click', () => {
+  const val = (qualitySelect && qualitySelect.value) || 'video|1080p';
+  const [m, q] = val.split('|');
+  send(m || 'video', q || '1080p');
+});
 btnMp3.addEventListener('click', () => send('audio', 'audio_320'));
+if (btnMp3Low) btnMp3Low.addEventListener('click', () => send('audio', 'audio_128'));
 btnImg.addEventListener('click', () => send('image', 'image_orig'));
 btnDub.addEventListener('click', () => send('dub', '', 'en-US'));
 `;
@@ -561,7 +616,7 @@ function buildManifestJson(hasIcon: boolean): string {
   const manifest: Record<string, unknown> = {
     manifest_version: 3,
     name: 'Salman Jatt (SJ) — Video & Audio Downloader',
-    version: '1.3.0',
+    version: '1.4.0',
     description:
       'IDM-style SJ Salman Jatt extension: floating video download bar + automatic interception of .exe, .apk, .zip, .rar, .iso, .dmg, .pdf, and media downloads with audio translation.',
     permissions: ['contextMenus', 'activeTab', 'scripting', 'storage'],
@@ -642,10 +697,15 @@ Optional PC Tools (for full 4K/1080p extraction from protected social links):
     : ''
 }
 What the floating button gives you over YouTube & social videos:
-- Movie / Video 4K (2160p MP4)
-- Full HD Video (1080p MP4)
-- HD Video (720p MP4)
-- Song / Audio (MP3 320 kbps)
+- 4K (2160p MP4)
+- Full HD (1080p MP4)
+- HD (720p MP4)
+- Standard (480p MP4)
+- Data Saver (360p MP4)
+- Low (240p MP4)
+- 144p MP4
+- High Audio (320kbps MP3)
+- Standard Audio (128kbps MP3)
 - Cover Thumbnail (Image)
 - Listen in English / Any Language (18+ dubbed audio languages)
 - Auto-intercepts downloadable files, games & apps (.exe, .msi, .apk, .zip, .rar, .7z, .iso, .dmg, .pdf)
@@ -744,8 +804,8 @@ export function downloadUserscript(rawOrigin?: string): void {
   const script = `// ==UserScript==
 // @name         Salman Jatt (SJ) — IDM YouTube & Media Grabber
 // @namespace    ${appOrigin}
-// @version      1.2.0
-// @description  Shows an IDM-style floating "SJ Salman Jatt" menu over YouTube, Instagram, Facebook, Snapchat, TikTok, Reddit, X, LinkedIn, and HTML5 videos to grab Songs (MP3), Movies (4K/1080p/720p), or listen in any language.
+// @version      1.4.0
+// @description  Shows an IDM-style floating "SJ Salman Jatt" menu over YouTube, Instagram, Facebook, Snapchat, TikTok, Reddit, X, LinkedIn, and HTML5 videos to grab 4K/1080p/720p/480p/360p/240p/144p MP4, 320k/128k MP3, or listen in any language.
 // @author       Salman Jatt
 // @match        *://*/*
 // @grant        none

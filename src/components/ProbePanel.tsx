@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   Check,
@@ -6,6 +6,7 @@ import {
   ChevronUp,
   Copy,
   Download,
+  ExternalLink,
   Film,
   Image as ImageIcon,
   Languages,
@@ -67,10 +68,123 @@ export function ProbePanel({
   const [copiedCmd, setCopiedCmd] = useState(false);
   const [showTrace, setShowTrace] = useState(false);
 
-  const filteredFormats = probe.formats.filter((f) => f.category === selectedCategory);
+const PANEL_VIDEO_PRESETS: Array<{
+  id: string;
+  label: string;
+  shortLabel: string;
+  resolution: string;
+}> = [
+  { id: '2160p', label: '4K (2160p MP4)', shortLabel: '4K MP4', resolution: '2160p MP4' },
+  { id: '1080p', label: 'Full HD (1080p MP4)', shortLabel: '1080p MP4', resolution: '1080p MP4' },
+  { id: '720p', label: 'HD (720p MP4)', shortLabel: '720p MP4', resolution: '720p MP4' },
+  { id: '480p', label: 'Standard (480p MP4)', shortLabel: '480p MP4', resolution: '480p MP4' },
+  { id: '360p', label: 'Data Saver (360p MP4)', shortLabel: '360p MP4', resolution: '360p MP4' },
+  { id: '240p', label: 'Low (240p MP4)', shortLabel: '240p MP4', resolution: '240p MP4' },
+  { id: '144p', label: '144p MP4', shortLabel: '144p MP4', resolution: '144p MP4' },
+];
+
+const PANEL_AUDIO_PRESETS: Array<{
+  id: string;
+  label: string;
+  shortLabel: string;
+  bitrate: string;
+}> = [
+  { id: 'audio_320', label: 'High Audio (320kbps MP3)', shortLabel: 'MP3 320k', bitrate: '320kbps MP3' },
+  { id: 'audio_128', label: 'Standard Audio (128kbps MP3)', shortLabel: 'MP3 128k', bitrate: '128kbps MP3' },
+];
+
+function formatHeightRank(fmt: FormatOption): number {
+  const m = `${fmt.id} ${fmt.resolution || ''} ${fmt.shortLabel}`.match(/(\d{3,4})p/i);
+  if (m) return Number(m[1]);
+  if (fmt.id === 'source_orig') return 9999;
+  return 0;
+}
+
+  const filteredFormats = useMemo<FormatOption[]>(() => {
+    const rawInTab = probe.formats.filter((f) => f.category === selectedCategory);
+    const anyVideoSource =
+      probe.formats.find((f) => f.category === 'video' && f.directMatch && f.sourceUrl)?.sourceUrl ||
+      probe.formats.find((f) => f.category === 'video' && f.sourceUrl)?.sourceUrl ||
+      (probe.isDirectMedia && probe.category === 'video' ? probe.url : undefined);
+    const anyAudioSource =
+      probe.formats.find((f) => f.category === 'audio' && f.directMatch && f.sourceUrl)?.sourceUrl ||
+      probe.formats.find((f) => f.category === 'audio' && f.sourceUrl)?.sourceUrl ||
+      anyVideoSource ||
+      (probe.isDirectMedia ? probe.url : undefined);
+
+    if (selectedCategory === 'video') {
+      const merged: FormatOption[] = PANEL_VIDEO_PRESETS.map((preset) => {
+        const match = rawInTab.find((f) => f.id === preset.id);
+        if (match) {
+          return {
+            ...match,
+            label: match.label || preset.label,
+            shortLabel: preset.shortLabel,
+            resolution: match.resolution || preset.resolution,
+            sourceUrl: match.sourceUrl || anyVideoSource || anyAudioSource,
+          };
+        }
+        return {
+          id: preset.id,
+          label: preset.label,
+          shortLabel: preset.shortLabel,
+          category: 'video',
+          container: 'mp4',
+          resolution: preset.resolution,
+          sourceUrl: anyVideoSource || anyAudioSource,
+          directMatch: false,
+          needsTool: !anyVideoSource && !anyAudioSource,
+        };
+      });
+
+      // Preserve any direct extra stream (e.g., non-standard LBRY MP4, Original, SD MP4, picker items)
+      const presetIds = new Set(PANEL_VIDEO_PRESETS.map((p) => p.id));
+      for (const extra of rawInTab) {
+        if (!presetIds.has(extra.id) && (extra.directMatch || extra.id === 'source_orig' || extra.id.startsWith('picker_'))) {
+          merged.push(extra);
+        }
+      }
+      return merged;
+    }
+
+    if (selectedCategory === 'audio') {
+      const merged: FormatOption[] = PANEL_AUDIO_PRESETS.map((preset) => {
+        const match = rawInTab.find((f) => f.id === preset.id);
+        if (match) {
+          return {
+            ...match,
+            label: match.label || preset.label,
+            shortLabel: preset.shortLabel,
+            bitrate: match.bitrate || preset.bitrate,
+            sourceUrl: match.sourceUrl || anyAudioSource,
+          };
+        }
+        return {
+          id: preset.id,
+          label: preset.label,
+          shortLabel: preset.shortLabel,
+          category: 'audio',
+          container: 'mp3',
+          bitrate: preset.bitrate,
+          sourceUrl: anyAudioSource,
+          directMatch: false,
+          needsTool: !anyAudioSource,
+        };
+      });
+      const presetIds = new Set(PANEL_AUDIO_PRESETS.map((p) => p.id));
+      for (const extra of rawInTab) {
+        if (!presetIds.has(extra.id) && extra.directMatch && extra.sourceUrl) {
+          merged.push(extra);
+        }
+      }
+      return merged;
+    }
+
+    return rawInTab;
+  }, [probe, selectedCategory]);
 
   useEffect(() => {
-    setSelectedCategory(initialCategory || probe.category);
+    setSelectedCategory(initialCategory || (probe.category === 'audio' ? 'audio' : probe.category));
     setSelectedFormatId(initialQuality || '');
     setFilename(probe.title);
     setImgBroken(false);
@@ -79,17 +193,31 @@ export function ProbePanel({
   }, [probe, initialCategory, initialQuality]);
 
   useEffect(() => {
-    if (!filteredFormats.some((f) => f.id === selectedFormatId)) {
-      const preferred =
-        (initialQuality && filteredFormats.find((f) => f.id === initialQuality)) ||
-        filteredFormats.find((f) => f.directMatch) ||
-        filteredFormats[0];
-      if (preferred) setSelectedFormatId(preferred.id);
+    if (!filteredFormats.length) return;
+    if (selectedFormatId && filteredFormats.some((f) => f.id === selectedFormatId)) return;
+
+    const requested = initialQuality
+      ? filteredFormats.find((f) => f.id === initialQuality)
+      : undefined;
+    if (requested) {
+      setSelectedFormatId(requested.id);
+      return;
     }
+
+    const directCandidates = filteredFormats
+      .filter((f) => f.directMatch && Boolean(f.sourceUrl))
+      .sort((a, b) => formatHeightRank(b) - formatHeightRank(a));
+    const preferred =
+      directCandidates[0] ||
+      filteredFormats.find((f) => Boolean(f.sourceUrl)) ||
+      filteredFormats[0];
+    if (preferred) setSelectedFormatId(preferred.id);
   }, [selectedCategory, filteredFormats, selectedFormatId, initialQuality]);
 
   const activeFormat: FormatOption | undefined =
     filteredFormats.find((f) => f.id === selectedFormatId) || filteredFormats[0];
+  const directStreamUrl =
+    activeFormat?.sourceUrl || (probe.isDirectMedia ? probe.url : null);
 
   const meta = getPlatformMeta(probe.platform);
   const proxiedThumb = useDirectThumb ? probe.thumbnailUrl : thumbProxyUrl(probe.thumbnailUrl);
@@ -332,9 +460,10 @@ export function ProbePanel({
           </div>
 
           {/* Quality Grid */}
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2">
             {filteredFormats.map((fmt) => {
               const selected = activeFormat?.id === fmt.id;
+              const isDirect = Boolean(fmt.directMatch && fmt.sourceUrl);
               return (
                 <button
                   key={fmt.id}
@@ -346,13 +475,26 @@ export function ProbePanel({
                       : 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0E131D] text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-700'
                   }`}
                 >
-                  <span className="text-xs font-semibold whitespace-nowrap">{fmt.shortLabel}</span>
-                  <span className="mt-0.5 font-mono text-[11px] tabular-nums text-slate-500 dark:text-slate-400">
-                    {fmt.resolution || fmt.bitrate || fmt.container.toUpperCase()}
+                  <span className="flex w-full items-center justify-between gap-1.5">
+                    <span className="text-xs font-semibold whitespace-nowrap">{fmt.shortLabel}</span>
+                    {isDirect && (
+                      <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 shrink-0" title="Direct stream available" />
+                    )}
+                  </span>
+                  <span className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400 truncate w-full">
+                    {fmt.label}
                   </span>
                   {fmt.sizeBytes ? (
                     <span className="mt-1 font-mono text-[11px] tabular-nums text-blue-600 dark:text-blue-400">
                       {formatBytes(fmt.sizeBytes)}
+                    </span>
+                  ) : isDirect ? (
+                    <span className="mt-1 text-[10px] font-medium text-emerald-600 dark:text-emerald-400">
+                      Ready
+                    </span>
+                  ) : fmt.sourceUrl ? (
+                    <span className="mt-1 text-[10px] text-slate-400 dark:text-slate-500">
+                      Best stream
                     </span>
                   ) : null}
                 </button>
@@ -401,6 +543,18 @@ export function ProbePanel({
               )}
             </div>
             <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {directStreamUrl && (
+                <a
+                  href={directStreamUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title="Open or download the direct stream URL in a new tab"
+                  className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-3 py-2 text-sm font-medium text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20 transition-colors whitespace-nowrap"
+                >
+                  <ExternalLink className="h-4 w-4" />
+                  <span>Open Stream</span>
+                </a>
+              )}
               {onOpenDub && selectedCategory !== 'image' && selectedCategory !== 'file' && (
                 <button
                   type="button"
