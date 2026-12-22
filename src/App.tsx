@@ -56,7 +56,11 @@ import {
   resumeTurboDownload,
   startTurboDownload,
 } from './lib/turboDownloader';
-import { saveJobToDevice } from './lib/saveFile';
+import {
+  clearCachedBlobUrls,
+  revokeCachedBlobUrl,
+  saveJobToDevice,
+} from './lib/saveFile';
 
 const SETTINGS_STORAGE_KEY = 'velograb.settings.v1';
 const LOCAL_JOBS_STORAGE_KEY = 'salmanjatt.localJobs.v1';
@@ -129,6 +133,7 @@ export default function App() {
   const [preferredQuality, setPreferredQuality] = useState<string | null>(null);
 
   const [inspectedJobId, setInspectedJobId] = useState<string | null>(null);
+  const [savingJobId, setSavingJobId] = useState<string | null>(null);
   const [batchModalOpen, setBatchModalOpen] = useState(false);
   const [installModalOpen, setInstallModalOpen] = useState(false);
   const [dubUrl, setDubUrl] = useState('');
@@ -271,15 +276,23 @@ export default function App() {
   }, [backendAvailable]);
 
   const handleSaveJob = async (job: DownloadJob) => {
+    if (savingJobId) return;
+    setSavingJobId(job.id);
     try {
-      const mode = await saveJobToDevice(job, getTurboBlobUrl(job.id));
+      const mode = await saveJobToDevice(job, {
+        blobUrlOverride: getTurboBlobUrl(job.id),
+        backendAvailable,
+        allowTabFallback: true,
+      });
       if (mode === 'opened') {
-        showToast(`Opened ${job.filename} (save via browser menu if blocked by CORS)`);
+        showToast(`Opened ${job.filename} — press Ctrl+S if your browser did not auto-save.`);
       } else {
-        showToast(`Saving to Downloads: ${job.filename}`);
+        showToast(`Saved to Downloads: ${job.filename}`);
       }
     } catch (err: any) {
       showToast(err?.message || 'Could not save file to device.', 'error');
+    } finally {
+      setSavingJobId(null);
     }
   };
 
@@ -303,7 +316,10 @@ export default function App() {
         !autoSavedJobIdsRef.current.has(j.id)
       ) {
         autoSavedJobIdsRef.current.add(j.id);
-        void saveJobToDevice(j)
+        void saveJobToDevice(j, {
+          backendAvailable,
+          allowTabFallback: false,
+        })
           .then(() => {
             showToast(`Saved to Downloads: ${j.filename}`);
           })
@@ -312,7 +328,7 @@ export default function App() {
           });
       }
     }
-  }, [jobs]);
+  }, [jobs, backendAvailable]);
 
   const handleUpdateSettings = (next: AppSettings) => {
     setSettings(next);
@@ -519,16 +535,20 @@ export default function App() {
       setProbeResult(null);
       setUrlInput('');
       if (hasUrl && payload.startImmediately) {
-        startTurboDownload(localJob, (updated) => {
-          setLocalJobs((prev) => prev.map((j) => (j.id === updated.id ? updated : j)));
-          if (
-            updated.status === 'completed' &&
-            !autoSavedJobIdsRef.current.has(updated.id)
-          ) {
-            autoSavedJobIdsRef.current.add(updated.id);
-            showToast(`Saved to Downloads: ${updated.filename}`);
-          }
-        });
+        startTurboDownload(
+          localJob,
+          (updated) => {
+            setLocalJobs((prev) => prev.map((j) => (j.id === updated.id ? updated : j)));
+            if (
+              updated.status === 'completed' &&
+              !autoSavedJobIdsRef.current.has(updated.id)
+            ) {
+              autoSavedJobIdsRef.current.add(updated.id);
+              showToast(`Saved to Downloads: ${updated.filename}`);
+            }
+          },
+          backendAvailable
+        );
         showToast(`Starting Turbo download: ${payload.filename}`);
       } else if (hasUrl) {
         showToast(`Added ${payload.filename} to queue`);
@@ -647,16 +667,20 @@ export default function App() {
         setLocalJobs((prev) => [localJob, ...prev]);
         if (resolvedUrl) {
           added++;
-          startTurboDownload(localJob, (updated) => {
-            setLocalJobs((prev) => prev.map((j) => (j.id === updated.id ? updated : j)));
-            if (
-              updated.status === 'completed' &&
-              !autoSavedJobIdsRef.current.has(updated.id)
-            ) {
-              autoSavedJobIdsRef.current.add(updated.id);
-              showToast(`Saved to Downloads: ${updated.filename}`);
-            }
-          });
+          startTurboDownload(
+            localJob,
+            (updated) => {
+              setLocalJobs((prev) => prev.map((j) => (j.id === updated.id ? updated : j)));
+              if (
+                updated.status === 'completed' &&
+                !autoSavedJobIdsRef.current.has(updated.id)
+              ) {
+                autoSavedJobIdsRef.current.add(updated.id);
+                showToast(`Saved to Downloads: ${updated.filename}`);
+              }
+            },
+            backendAvailable
+          );
         }
       } catch {
         // Continue queuing valid entries
@@ -671,6 +695,7 @@ export default function App() {
       if (method === 'DELETE') {
         const id = decodeURIComponent(parts[parts.length - 1] || '');
         cancelTurboDownload(id);
+        revokeCachedBlobUrl(id);
         setLocalJobs((prev) => prev.filter((j) => j.id !== id));
         return;
       }
@@ -694,7 +719,8 @@ export default function App() {
               { ...target, status: 'probing', errorMessage: null },
               (updated) => {
                 setLocalJobs((prev) => prev.map((j) => (j.id === updated.id ? updated : j)));
-              }
+              },
+              backendAvailable
             );
           }
         }
@@ -712,10 +738,17 @@ export default function App() {
     }
     if (path.endsWith('/clear-completed')) {
       setLocalJobs((prev) => {
-        prev.filter((j) => j.status === 'completed').forEach((j) => cancelTurboDownload(j.id));
+        const doneIds = prev.filter((j) => j.status === 'completed').map((j) => j.id);
+        doneIds.forEach((id) => cancelTurboDownload(id));
+        clearCachedBlobUrls(doneIds);
         return prev.filter((j) => j.status !== 'completed');
       });
       if (!backendAvailable) return;
+    }
+    if (method === 'DELETE') {
+      const parts = path.split('/').filter(Boolean);
+      const id = decodeURIComponent(parts[parts.length - 1] || '');
+      revokeCachedBlobUrl(id);
     }
     if (!backendAvailable) return;
     try {
@@ -1076,6 +1109,7 @@ export default function App() {
                   setActiveView('dub');
                 }}
                 onSave={(job) => void handleSaveJob(job)}
+                savingJobId={savingJobId}
               />
             </>
           )}
@@ -1135,6 +1169,7 @@ export default function App() {
             setActiveView('dub');
           }}
           onSave={(job) => void handleSaveJob(job)}
+          saving={savingJobId === inspectedJob.id}
         />
       )}
 

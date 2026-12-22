@@ -1,5 +1,5 @@
 import type { DownloadJob, SegmentState, SpeedSample } from '../types';
-import { triggerAnchorDownload } from './saveFile';
+import { buildProxyDownloadUrl, triggerAnchorDownload } from './saveFile';
 import { isPcEngineStreamUrl } from './pcEngine';
 
 interface TurboSegmentBuffer {
@@ -25,6 +25,8 @@ interface TurboSession {
   paused: boolean;
   cancelled: boolean;
   completed: boolean;
+  backendAvailable: boolean;
+  usedProxy: boolean;
   lastSampleBytes: number;
   lastSampleTime: number;
   sampleTimer: number | null;
@@ -170,6 +172,18 @@ function finalizeBlob(session: TurboSession) {
 
   // Automatically trigger real browser file save straight to PC Downloads folder
   triggerAnchorDownload(blobUrl, session.filename, false);
+}
+
+function canSwitchToProxy(session: TurboSession): boolean {
+  if (!session.backendAvailable || session.usedProxy) return false;
+  if (session.url.startsWith('/') || session.url.startsWith('blob:') || isPcEngineStreamUrl(session.url)) {
+    return false;
+  }
+  try {
+    return new URL(session.url, window.location.origin).origin !== window.location.origin;
+  } catch {
+    return false;
+  }
 }
 
 function fallbackDirectBrowserDownload(session: TurboSession, reason: string) {
@@ -353,11 +367,25 @@ async function runSession(session: TurboSession): Promise<void> {
           const ct = rRes.headers.get('content-type');
           if (ct) mimeType = ct;
         } else if (!rRes.ok) {
+          if (canSwitchToProxy(session)) {
+            session.usedProxy = true;
+            session.url = buildProxyDownloadUrl(session.url, session.filename);
+            session.segments = [];
+            void runSession(session);
+            return;
+          }
           fallbackDirectBrowserDownload(session, `Probe status ${rRes.status}`);
           return;
         }
       } catch {
-        // Cross-origin CORS blocked range/fetch -> fall back to native browser download cleanly
+        // Cross-origin CORS blocked range/fetch -> retry same-origin proxy first so Blob download succeeds
+        if (canSwitchToProxy(session)) {
+          session.usedProxy = true;
+          session.url = buildProxyDownloadUrl(session.url, session.filename);
+          session.segments = [];
+          void runSession(session);
+          return;
+        }
         fallbackDirectBrowserDownload(session, 'CORS blocked parallel fetch');
         return;
       }
@@ -427,6 +455,14 @@ async function runSession(session: TurboSession): Promise<void> {
   }
 
   if (results.includes('cors')) {
+    if (canSwitchToProxy(session)) {
+      session.usedProxy = true;
+      session.url = buildProxyDownloadUrl(session.url, session.filename);
+      session.segments = [];
+      session.job = { ...session.job, totalBytes: 0, downloadedBytes: 0, progress: 0 };
+      void runSession(session);
+      return;
+    }
     fallbackDirectBrowserDownload(session, 'Server blocked range or CORS');
     return;
   }
@@ -449,7 +485,8 @@ async function runSession(session: TurboSession): Promise<void> {
 
 export function startTurboDownload(
   initialJob: DownloadJob,
-  onUpdate: (job: DownloadJob) => void
+  onUpdate: (job: DownloadJob) => void,
+  backendAvailable = true
 ): void {
   const url = initialJob.resolvedUrl || initialJob.url;
   const session: TurboSession = {
@@ -465,6 +502,8 @@ export function startTurboDownload(
     paused: false,
     cancelled: false,
     completed: false,
+    backendAvailable,
+    usedProxy: false,
     lastSampleBytes: 0,
     lastSampleTime: Date.now(),
     sampleTimer: null,

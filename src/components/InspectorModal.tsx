@@ -2,6 +2,7 @@ import {
   ArrowDownToLine,
   ExternalLink,
   Languages,
+  Loader2,
   Pause,
   Play,
   RotateCcw,
@@ -27,6 +28,7 @@ interface InspectorModalProps {
   onDelete: (id: string) => void;
   onDubJob?: (job: DownloadJob) => void;
   onSave?: (job: DownloadJob) => void;
+  saving?: boolean;
 }
 
 function SpeedSparkline({ samples }: { samples: DownloadJob['speedHistory'] }) {
@@ -83,6 +85,7 @@ export function InspectorModal({
   onDelete,
   onDubJob,
   onSave,
+  saving = false,
 }: InspectorModalProps) {
   const meta = getPlatformMeta(job.platform);
   const safeExternal = isSafeExternalUrl(job.url);
@@ -340,11 +343,16 @@ export function InspectorModal({
                 {onSave ? (
                   <button
                     type="button"
+                    disabled={saving}
                     onClick={() => onSave(job)}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-emerald-700 transition-colors"
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-emerald-700 disabled:opacity-60 transition-colors"
                   >
-                    <ArrowDownToLine className="h-3.5 w-3.5" />
-                    <span>Save File</span>
+                    {saving ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <ArrowDownToLine className="h-3.5 w-3.5" />
+                    )}
+                    <span>{saving ? 'Saving…' : 'Save File'}</span>
                   </button>
                 ) : (
                   <a

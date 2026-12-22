@@ -37,6 +37,7 @@ interface QueueTableProps {
   onFocusGrabber: () => void;
   onDubJob?: (job: DownloadJob) => void;
   onSave?: (job: DownloadJob) => void;
+  savingJobId?: string | null;
 }
 
 type SortKey = 'newest' | 'name' | 'size' | 'progress' | 'status';
@@ -110,6 +111,7 @@ export function QueueTable({
   onFocusGrabber,
   onDubJob,
   onSave,
+  savingJobId = null,
 }: QueueTableProps) {
   const [sortKey, setSortKey] = useState<SortKey>('newest');
   const [sortAsc, setSortAsc] = useState(false);
@@ -401,12 +403,17 @@ export function QueueTable({
                             {onSave ? (
                               <button
                                 type="button"
+                                disabled={savingJobId === job.id}
                                 onClick={() => onSave(job)}
                                 title="Save file to Downloads folder"
                                 aria-label={`Save ${job.filename}`}
-                                className="rounded-md p-1.5 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/10 transition-colors"
+                                className="rounded-md p-1.5 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/10 disabled:opacity-60 transition-colors"
                               >
-                                <ArrowDownToLine className="h-3.5 w-3.5" />
+                                {savingJobId === job.id ? (
+                                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                ) : (
+                                  <ArrowDownToLine className="h-3.5 w-3.5" />
+                                )}
                               </button>
                             ) : (
                               <a

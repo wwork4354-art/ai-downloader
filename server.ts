@@ -961,6 +961,89 @@ async function startServer() {
     res.download(job.outputPath, safeName);
   });
 
+  // Safe same-origin streaming download proxy (bypasses cross-origin CORS & forces attachment)
+  app.get('/api/proxy-download', async (req, res) => {
+    const rawUrl = String(req.query.url || '').trim();
+    if (!rawUrl) {
+      return res.status(400).json({ error: 'Missing url query parameter.' });
+    }
+    const safeName = sanitizeFilename(String(req.query.filename || 'salman-jatt-video.mp4'));
+    const abortCtrl = new AbortController();
+    req.on('close', () => {
+      if (!res.writableEnded) abortCtrl.abort();
+    });
+
+    try {
+      const headers: Record<string, string> = {};
+      if (typeof req.headers.range === 'string' && /^bytes=\d*-\d*$/i.test(req.headers.range.trim())) {
+        headers.Range = req.headers.range.trim();
+      }
+      const { response } = await safeFetch(
+        rawUrl,
+        { method: 'GET', headers, signal: abortCtrl.signal },
+        6,
+        30000
+      );
+
+      if (!response.ok && response.status !== 206) {
+        await response.body?.cancel().catch(() => {});
+        return res.status(response.status >= 400 ? response.status : 502).json({
+          error: `Upstream server returned HTTP ${response.status}.`,
+        });
+      }
+
+      const ct = (response.headers.get('content-type') || 'application/octet-stream').toLowerCase();
+      if (ct.includes('text/html') && !/\.html?$/i.test(safeName)) {
+        await response.body?.cancel().catch(() => {});
+        return res.status(502).json({ error: 'Upstream returned an HTML page instead of a downloadable file.' });
+      }
+
+      res.status(response.status);
+      res.setHeader('Content-Type', response.headers.get('content-type') || 'application/octet-stream');
+      res.setHeader(
+        'Content-Disposition',
+        `attachment; filename="${safeName.replace(/"/g, '')}"; filename*=UTF-8''${encodeURIComponent(safeName)}`
+      );
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Cache-Control', 'no-store');
+
+      const cl = response.headers.get('content-length');
+      if (cl) res.setHeader('Content-Length', cl);
+      const ar = response.headers.get('accept-ranges');
+      if (ar) res.setHeader('Accept-Ranges', ar);
+      const cr = response.headers.get('content-range');
+      if (cr) res.setHeader('Content-Range', cr);
+
+      if (!response.body) {
+        return res.end();
+      }
+
+      const reader = response.body.getReader();
+      while (true) {
+        if (abortCtrl.signal.aborted) {
+          await reader.cancel().catch(() => {});
+          break;
+        }
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value && value.byteLength > 0) {
+          const canContinue = res.write(Buffer.from(value));
+          if (!canContinue) {
+            await new Promise<void>((resolve) => res.once('drain', resolve));
+          }
+        }
+      }
+      if (!res.writableEnded) res.end();
+    } catch (err: any) {
+      if (res.headersSent) {
+        res.destroy();
+        return;
+      }
+      if (err?.name === 'AbortError') return;
+      res.status(400).json({ error: err?.message || 'Unable to proxy download.' });
+    }
+  });
+
   // Real local media converter powered by server-side FFmpeg (streaming upload)
   app.post('/api/convert', async (req, res) => {
     const ffmpegVer = await findFfmpegVersion();
