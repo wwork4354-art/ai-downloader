@@ -4,11 +4,11 @@ import {
   getCorsProxyCandidates,
   isInvalidMediaContentType,
   isMediaFilename,
-  isPcEngineDownloadUrl,
   isSameOriginUrl,
   triggerAnchorDownload,
   validateMediaBlob,
 } from './saveFile';
+import { isYouTubeUrl } from './youtubeMirror';
 
 interface TurboSegmentBuffer {
   index: number;
@@ -41,6 +41,7 @@ interface TurboSession {
   lastSampleTime: number;
   sampleTimer: number | null;
   onUpdate: (job: DownloadJob) => void;
+  onMirrorFallback?: (job: DownloadJob) => void;
 }
 
 const activeSessions = new Map<string, TurboSession>();
@@ -150,6 +151,33 @@ function failSession(session: TurboSession, message: string) {
     seg.status = 'error';
     seg.speedBps = 0;
   }
+
+  // Automatically hand off blocked YouTube media to Fast HD Download Mirror instead of showing CORS/stream errors
+  if (
+    session.onMirrorFallback &&
+    isYouTubeUrl(session.job.url, session.job.platform) &&
+    session.job.category !== 'image' &&
+    session.job.category !== 'file'
+  ) {
+    const mirrorJob: DownloadJob = {
+      ...session.job,
+      status: 'completed',
+      progress: 100,
+      speedBps: 0,
+      etaSec: 0,
+      completedAt: Date.now(),
+      hasOutputFile: false,
+      blobUrl: undefined,
+      errorMessage: null,
+      segments: [],
+    };
+    session.completed = true;
+    session.job = mirrorJob;
+    activeSessions.delete(session.job.id);
+    session.onMirrorFallback(mirrorJob);
+    return;
+  }
+
   session.completed = false;
   session.job = {
     ...session.job,
@@ -247,8 +275,8 @@ function switchToNextCorsProxy(session: TurboSession, reason: string): boolean {
 function handleDirectFallbackOrFail(session: TurboSession, reason: string) {
   if (switchToNextCorsProxy(session, reason)) return;
 
-  // Only allow direct native anchor stream for local Express or PC Local Engine URLs
-  if (isSameOriginUrl(session.originalUrl) || isPcEngineDownloadUrl(session.originalUrl)) {
+  // Only allow direct native anchor stream for same-origin Express backend URLs
+  if (isSameOriginUrl(session.originalUrl)) {
     stopSpeedSampler(session);
     session.controllers.forEach((c) => c.abort());
     session.controllers = [];
@@ -273,7 +301,7 @@ function handleDirectFallbackOrFail(session: TurboSession, reason: string) {
 
   failSession(
     session,
-    `${reason}. Could not verify a playable MP4/MP3 stream in the browser. Try another quality or use the PC Local Engine (yt-dlp).`
+    'Stream could not be fetched directly in the browser. Try another quality or Fast HD Mirror.'
   );
 }
 
@@ -307,16 +335,6 @@ async function fetchSegment(session: TurboSession, seg: TurboSegmentBuffer): Pro
       if (res.status === 416) {
         seg.status = 'complete';
         return 'done';
-      }
-      if (isPcEngineDownloadUrl(session.url)) {
-        try {
-          const errJson = await res.json();
-          if (errJson && typeof errJson.error === 'string' && errJson.error.trim()) {
-            session.job.errorMessage = errJson.error.trim();
-          }
-        } catch {
-          session.job.errorMessage = `PC Local Engine returned HTTP ${res.status}.`;
-        }
       }
       seg.status = 'error';
       return 'error';
@@ -400,15 +418,13 @@ async function runSession(session: TurboSession): Promise<void> {
   };
   emitUpdate(session);
 
-  // Probe headers once on initial start (SKIP HEAD/Range probes for PC Local Engine
-  // so http://127.0.0.1:8765/stream invokes yt-dlp exactly once at full speed)
+    // Probe headers once on initial start
   if (session.segments.length === 0) {
     let supportsRanges = false;
     let totalBytes = session.totalBytes;
     let mimeType = session.mimeType;
 
-    if (!isPcEngineDownloadUrl(session.url)) {
-      try {
+    try {
       const headCtrl = new AbortController();
       const headTimer = window.setTimeout(() => headCtrl.abort(), 5000);
       const headRes = await fetch(session.url, { method: 'HEAD', signal: headCtrl.signal });
@@ -447,10 +463,9 @@ async function runSession(session: TurboSession): Promise<void> {
           return;
         }
       } catch {
-        // Cross-origin CORS blocked range/fetch -> retry via public CORS proxy fallback
-        handleDirectFallbackOrFail(session, 'CORS blocked parallel fetch');
+        // Cross-origin fetch blocked -> retry via public CORS proxy fallback (or YouTube Fast HD Mirror)
+        handleDirectFallbackOrFail(session, 'Direct browser fetch blocked');
         return;
-      }
       }
     }
 
@@ -472,11 +487,11 @@ async function runSession(session: TurboSession): Promise<void> {
     if (supportsRanges && totalBytes > 0) {
       // Cap huge files (>250 MB) to avoid exhausting browser RAM in Blob mode
       if (totalBytes > 250 * 1024 * 1024) {
-        if (isSameOriginUrl(session.originalUrl) || isPcEngineDownloadUrl(session.originalUrl)) {
+        if (isSameOriginUrl(session.originalUrl)) {
           handleDirectFallbackOrFail(session, 'File >250MB streamed natively by browser');
           return;
         }
-        failSession(session, 'File is over 250 MB; use the PC Local Engine (yt-dlp) to stream it straight to disk.');
+        failSession(session, 'File is over 250 MB. Use the Fast HD Mirror to download directly.');
         return;
       }
       const count = Math.min(session.connections, 16, Math.max(2, Math.ceil(totalBytes / (512 * 1024))));
@@ -552,11 +567,11 @@ async function runSession(session: TurboSession): Promise<void> {
 export function startTurboDownload(
   initialJob: DownloadJob,
   onUpdate: (job: DownloadJob) => void,
-  backendAvailable = true
+  backendAvailable = true,
+  onMirrorFallback?: (job: DownloadJob) => void
 ): void {
   const url = initialJob.resolvedUrl || initialJob.url;
-  const proxyCandidates =
-    isSameOriginUrl(url) || isPcEngineDownloadUrl(url) ? [] : getCorsProxyCandidates(url);
+  const proxyCandidates = isSameOriginUrl(url) ? [] : getCorsProxyCandidates(url);
   const session: TurboSession = {
     job: { ...initialJob, status: 'probing', localOnly: true },
     originalUrl: url,
@@ -578,6 +593,7 @@ export function startTurboDownload(
     lastSampleTime: Date.now(),
     sampleTimer: null,
     onUpdate,
+    onMirrorFallback,
   };
   activeSessions.set(initialJob.id, session);
   void runSession(session);

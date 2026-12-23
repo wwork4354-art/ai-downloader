@@ -86,10 +86,6 @@ export function isSameOriginUrl(url: string): boolean {
   }
 }
 
-export function isPcEngineDownloadUrl(url: string): boolean {
-  return url.startsWith('http://127.0.0.1:8765/stream');
-}
-
 export function isMediaFilename(filename: string): boolean {
   return MEDIA_EXT_RE.test(filename || '');
 }
@@ -146,7 +142,7 @@ export async function validateMediaBlob(
   }
 
   if (isMedia && blob.size <= MIN_VALID_MEDIA_BYTES) {
-    return 'Downloaded media is too small (100,000 bytes or less) and would play blank in VLC. Try another quality or use the PC Local Engine (yt-dlp).';
+    return 'Downloaded media is too small and cannot be played cleanly. Try another quality or Fast HD Mirror.';
   }
 
   // Sniff leading 64 bytes to catch disguised HTML/XML/JSON error pages and corrupt MP4 headers
@@ -171,7 +167,7 @@ export async function validateMediaBlob(
     if (BMFF_EXT_RE.test(filename) && bytes.length >= 8) {
       const box = String.fromCharCode(bytes[4], bytes[5], bytes[6], bytes[7]);
       if (!VALID_BMFF_BOXES.has(box)) {
-        return 'Downloaded file is not a valid MP4/M4A video container. Try another quality or use the PC Local Engine (yt-dlp).';
+        return 'Downloaded file is not a valid MP4/M4A video container. Try another quality or Fast HD Mirror.';
       }
     }
   } catch {
@@ -193,16 +189,6 @@ async function fetchAsBlobAndDownload(
 ): Promise<FetchOutcome> {
   const res = await fetch(url, { method: 'GET', cache: 'no-store' });
   if (!res.ok && res.status !== 206) {
-    if (isPcEngineDownloadUrl(url)) {
-      try {
-        const errJson = await res.json();
-        if (errJson && typeof errJson.error === 'string' && errJson.error.trim()) {
-          return { status: 'invalid', error: errJson.error.trim() };
-        }
-      } catch {
-        return { status: 'invalid', error: `PC Local Engine returned HTTP ${res.status}.` };
-      }
-    }
     return { status: 'retry' };
   }
 
@@ -220,12 +206,12 @@ async function fetchAsBlobAndDownload(
     await res.body?.cancel().catch(() => {});
     return {
       status: 'invalid',
-      error: 'Downloaded media is too small (100,000 bytes or less) and would play blank in VLC. Try another quality or use the PC Local Engine (yt-dlp).',
+      error: 'Downloaded media is too small and cannot be played cleanly. Try another quality or Fast HD Mirror.',
     };
   }
 
-  // If the file is very large (>300 MB) on localhost PC Engine / Express backend, stream directly
-  if (cl > MAX_BLOB_BYTES && (isSameOriginUrl(url) || isPcEngineDownloadUrl(url))) {
+  // If the file is very large (>300 MB) on same-origin Express backend, stream directly
+  if (cl > MAX_BLOB_BYTES && isSameOriginUrl(url)) {
     await res.body?.cancel().catch(() => {});
     triggerAnchorDownload(url, safeName);
     return { status: 'stream' };
@@ -259,7 +245,7 @@ export async function fetchDirectStreamAndSave(
 ): Promise<'blob' | 'stream'> {
   const safeName = sanitizeDownloadFilename(filename, 'video.mp4');
   const candidates: string[] = [directUrl];
-  if (!isSameOriginUrl(directUrl) && !isPcEngineDownloadUrl(directUrl)) {
+  if (!isSameOriginUrl(directUrl)) {
     candidates.push(...getCorsProxyCandidates(directUrl));
   }
 
@@ -282,7 +268,7 @@ export async function fetchDirectStreamAndSave(
     throw new Error(lastInvalidError);
   }
   throw new Error(
-    'Could not fetch a playable MP4 stream directly (blocked by CORS or expired link). Try another quality or use the PC Local Engine (yt-dlp).'
+    'Direct stream link could not be reached. Please try the Fast HD Mirror or another quality.'
   );
 }
 
@@ -324,7 +310,7 @@ export async function saveJobToDevice(
   // 3. Direct browser fetch FIRST, then public CORS proxy fallbacks (no /api/download needed)
   if (directTarget) {
     candidates.push(directTarget);
-    if (!isSameOriginUrl(directTarget) && !isPcEngineDownloadUrl(directTarget)) {
+    if (!isSameOriginUrl(directTarget)) {
       candidates.push(...getCorsProxyCandidates(directTarget));
     }
   }
@@ -348,18 +334,18 @@ export async function saveJobToDevice(
     throw new Error(lastInvalidError);
   }
 
-  // 4. Local Express / PC Local Engine direct attachment fallback only (never /api/download)
+  // 4. Local Express direct attachment fallback only (never /api/download)
   if (!job.localOnly && options.backendAvailable !== false) {
     triggerAnchorDownload(`/api/downloads/${encodeURIComponent(job.id)}/file`, safeName);
     return 'server';
   }
 
-  if (directTarget && (isPcEngineDownloadUrl(directTarget) || isSameOriginUrl(directTarget))) {
+  if (directTarget && isSameOriginUrl(directTarget)) {
     triggerAnchorDownload(directTarget, safeName);
     return 'stream';
   }
 
   throw new Error(
-    'Unable to download this stream in the browser (CORS blocked or stream expired). Try another quality or use the PC Local Engine (yt-dlp).'
+    'Direct stream link expired or unavailable in browser. Try the Fast HD Mirror or another quality.'
   );
 }

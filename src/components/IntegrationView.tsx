@@ -9,11 +9,8 @@ import {
   Globe,
   Loader2,
   Play,
-  RefreshCw,
-  Server,
   Share2,
   Smartphone,
-  Terminal,
   Zap,
 } from 'lucide-react';
 import { usePWAInstall } from '../hooks/usePWAInstall';
@@ -22,24 +19,8 @@ import {
   downloadPcSetupZip,
   downloadUserscript,
 } from '../lib/extensionBuilder';
-import {
-  PC_ENGINE_URL,
-  downloadPcServerPy,
-  downloadPcStartBat,
-  type PcEngineStatus,
-} from '../lib/pcEngine';
 
-interface IntegrationViewProps {
-  pcEngineStatus?: PcEngineStatus;
-  checkingPcEngine?: boolean;
-  onRecheckPcEngine?: () => void;
-}
-
-export function IntegrationView({
-  pcEngineStatus,
-  checkingPcEngine = false,
-  onRecheckPcEngine,
-}: IntegrationViewProps) {
+export function IntegrationView() {
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [showIOSGuide, setShowIOSGuide] = useState(false);
@@ -174,86 +155,6 @@ export function IntegrationView({
             <span>{busyKey === 'pc' ? 'Building ZIP…' : 'Download PC Setup (.zip)'}</span>
           </button>
         </div>
-      </section>
-
-      {/* 1-Click PC Local Engine (yt-dlp) Setup Card */}
-      <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] p-5 sm:p-6 flex flex-col gap-4">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="flex items-start gap-3">
-            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-emerald-600/12 text-emerald-600 dark:text-emerald-400">
-              <Server className="h-5 w-5" />
-            </span>
-            <div>
-              <h3 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
-                PC Local Engine (yt-dlp)
-              </h3>
-              <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                Runs on <span className="font-mono text-slate-700 dark:text-slate-300">{PC_ENGINE_URL}</span> · Flask + flask-cors + yt-dlp + imageio-ffmpeg · Up to 4K MP4 &amp; 320kbps MP3
-              </p>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            {pcEngineStatus?.online ? (
-              <span className="inline-flex items-center gap-1.5 rounded-md border border-emerald-500/35 bg-emerald-500/12 px-2.5 py-1 text-xs font-medium text-emerald-700 dark:text-emerald-300">
-                <span className="h-2 w-2 rounded-full bg-emerald-500" />
-                <span>
-                  PC Engine Connected
-                  {pcEngineStatus.ytdlpVersion ? ` · yt-dlp ${pcEngineStatus.ytdlpVersion}` : ''}
-                </span>
-              </span>
-            ) : (
-              <span className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800/70 px-2.5 py-1 text-xs font-medium text-slate-600 dark:text-slate-300">
-                <span className="h-2 w-2 rounded-full bg-slate-400 dark:bg-slate-500" />
-                <span>Not running yet</span>
-              </span>
-            )}
-            {onRecheckPcEngine && (
-              <button
-                type="button"
-                disabled={checkingPcEngine}
-                onClick={onRecheckPcEngine}
-                className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0E131D] px-2.5 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-60 transition-colors whitespace-nowrap"
-              >
-                <RefreshCw className={`h-3.5 w-3.5 ${checkingPcEngine ? 'animate-spin' : ''}`} />
-                <span>{checkingPcEngine ? 'Checking…' : 'Re-check'}</span>
-              </button>
-            )}
-          </div>
-        </div>
-
-        <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-          Unlock full-speed direct extraction and streaming on your own PC for YouTube, Facebook, Instagram, TikTok, Reddit, X, Snapchat, and LinkedIn. Salman Jatt automatically checks <span className="font-mono text-xs text-slate-800 dark:text-slate-200">{PC_ENGINE_URL}</span> first whenever this local server is running.
-        </p>
-
-        <ol className="space-y-1.5 text-xs text-slate-600 dark:text-slate-400 list-decimal list-inside">
-          <li>Download both <span className="font-mono text-slate-800 dark:text-slate-200">server.py</span> and <span className="font-mono text-slate-800 dark:text-slate-200">start-salman-jatt-pc.bat</span> into the same folder.</li>
-          <li>Double-click <span className="font-mono text-slate-800 dark:text-slate-200">start-salman-jatt-pc.bat</span> to install <span className="font-mono">yt-dlp</span>, <span className="font-mono">flask</span>, <span className="font-mono">flask-cors</span>, and <span className="font-mono">imageio-ffmpeg</span> and launch the engine automatically.</li>
-          <li>Keep the terminal window open — the green <strong>PC Engine Connected</strong> badge will light up automatically.</li>
-        </ol>
-
-        <div className="flex flex-wrap items-center gap-2.5 pt-1">
-          <button
-            type="button"
-            onClick={() => downloadPcServerPy()}
-            className="inline-flex items-center justify-center gap-2 rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-emerald-700 transition-colors whitespace-nowrap"
-          >
-            <Download className="h-4 w-4" />
-            <span>Download server.py</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => downloadPcStartBat()}
-            className="inline-flex items-center justify-center gap-2 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-4 py-2.5 text-sm font-medium text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20 transition-colors whitespace-nowrap"
-          >
-            <Terminal className="h-4 w-4" />
-            <span>Download start-salman-jatt-pc.bat</span>
-          </button>
-        </div>
-
-        <p className="text-[11px] text-slate-500 dark:text-slate-400">
-          Automatic FFmpeg included: <span className="font-mono">imageio-ffmpeg</span> is installed by the launcher so 1080p Full HD, 4K MP4 merging, and 320kbps MP3 work with zero manual setup. If FFmpeg is unavailable, it automatically falls back to the best single-file stream (<span className="font-mono">best[height&lt;=...]/best</span>).
-        </p>
       </section>
 
       {/* Integration Options Grid */}

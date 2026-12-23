@@ -321,7 +321,7 @@ export function SettingsView({
               <p className="text-xs text-slate-500 dark:text-slate-400 font-mono">
                 {capabilities?.ytdlpAvailable
                   ? `Installed · ${capabilities.ytdlpVersion}`
-                  : 'Optional — needed for protected social 4K streams'}
+                  : 'Optional — Fast HD Mirror handles YouTube automatically'}
               </p>
             </div>
           </div>
@@ -329,7 +329,7 @@ export function SettingsView({
 
         <div className="space-y-2">
           <p className="text-xs font-medium text-slate-600 dark:text-slate-400">
-            Running Salman Jatt on your own computer? Install yt-dlp to enable full 4K/HD extraction across YouTube, Instagram, Facebook, Snapchat, TikTok, Reddit, X, and LinkedIn:
+            Self-hosting? You can optionally install yt-dlp on your server — otherwise Salman Jatt uses direct downloads and the Fast HD Mirror automatically:
           </p>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
             {installCmds.map((item) => (

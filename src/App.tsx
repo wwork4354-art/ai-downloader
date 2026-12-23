@@ -40,13 +40,7 @@ import { ProfileView } from './components/ProfileView';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
 import { isBackendUnavailable, safeReadJson } from './lib/http';
 import { extractMediaClient } from './lib/clientExtractor';
-import {
-  buildPcEngineStreamUrl,
-  checkPcEngine,
-  isPcEngineStreamUrl,
-  probeViaPcEngine,
-  type PcEngineStatus,
-} from './lib/pcEngine';
+import { isYouTubeUrl, openYouTubeMirror } from './lib/youtubeMirror';
 import {
   cancelTurboDownload,
   getTurboBlobUrl,
@@ -120,11 +114,6 @@ export default function App() {
   const [jobs, setJobs] = useState<DownloadJob[]>([]);
   const [localJobs, setLocalJobs] = useState<DownloadJob[]>(() => loadLocalJobs());
   const [backendAvailable, setBackendAvailable] = useState<boolean>(true);
-  const [pcEngineStatus, setPcEngineStatus] = useState<PcEngineStatus>({
-    online: false,
-    checkedAt: 0,
-  });
-  const [checkingPcEngine, setCheckingPcEngine] = useState<boolean>(false);
   const [search, setSearch] = useState('');
   const [urlInput, setUrlInput] = useState('');
   const [probing, setProbing] = useState(false);
@@ -190,29 +179,9 @@ export default function App() {
       });
   }, []);
 
-  const refreshPcEngine = async (showNotice = false): Promise<PcEngineStatus> => {
-    setCheckingPcEngine(true);
-    try {
-      const status = await checkPcEngine(1500);
-      setPcEngineStatus(status);
-      if (showNotice) {
-        showToast(
-          status.online
-            ? 'PC Local Engine connected on 127.0.0.1:8765'
-            : 'PC Local Engine not detected on 127.0.0.1:8765',
-          status.online ? 'info' : 'error'
-        );
-      }
-      return status;
-    } finally {
-      setCheckingPcEngine(false);
-    }
+  const triggerYouTubeMirror = (url: string, mirror: 'ssyoutube' | 'cobalt' = 'ssyoutube') => {
+    openYouTubeMirror(url, (msg) => showToast(msg), mirror);
   };
-
-  // Detect optional PC Local Engine (yt-dlp on http://127.0.0.1:8765) on boot
-  useEffect(() => {
-    void refreshPcEngine(false);
-  }, []);
 
   // Live SSE updates for download queue (skipped when running on static hosting)
   useEffect(() => {
@@ -286,7 +255,11 @@ export default function App() {
       });
       showToast(`Saved to Downloads: ${job.filename}`);
     } catch (err: any) {
-      showToast(err?.message || 'Could not save file to device.', 'error');
+      if (isYouTubeUrl(job.url, job.platform) && job.category !== 'image' && job.category !== 'file') {
+        triggerYouTubeMirror(job.url);
+      } else {
+        showToast(err?.message || 'Could not save file to device.', 'error');
+      }
     } finally {
       setSavingJobId(null);
     }
@@ -348,24 +321,6 @@ export default function App() {
     setProbing(true);
     setActiveView('downloads');
     try {
-      // When PC Local Engine (http://127.0.0.1:8765) is connected, ALWAYS route metadata
-      // extraction exclusively through it (never fall back to Invidious, Piped, or browser fetch)
-      let pcOnline = pcEngineStatus.online;
-      if (!pcOnline && Date.now() - pcEngineStatus.checkedAt > 10000) {
-        const checked = await checkPcEngine(1000);
-        setPcEngineStatus(checked);
-        pcOnline = checked.online;
-      }
-      if (pcOnline) {
-        const pcResult = await probeViaPcEngine(target);
-        if (pcResult) {
-          setProbeResult(pcResult);
-        } else {
-          throw new Error('PC Local Engine (127.0.0.1:8765) could not extract this URL.');
-        }
-        return;
-      }
-
       // Try backend /api/probe next if available
       if (backendAvailable) {
         try {
@@ -484,45 +439,50 @@ export default function App() {
     sizeBytes: number | null;
     connections: number;
     ytdlpFormat?: string;
+    directMatch?: boolean;
     startImmediately: boolean;
   }) => {
-    // When PC Engine is connected, route video/audio streams EXCLUSIVELY through 127.0.0.1:8765/stream
-    const forcePcStream =
-      pcEngineStatus.online &&
-      (payload.category === 'video' || payload.category === 'audio') &&
-      !isPcEngineStreamUrl(payload.resolvedUrl);
-    const effectiveResolvedUrl = forcePcStream
-      ? buildPcEngineStreamUrl(payload.url, payload.formatId, payload.title)
-      : payload.resolvedUrl;
-    const effectivePayload =
-      effectiveResolvedUrl === payload.resolvedUrl
-        ? payload
-        : { ...payload, resolvedUrl: effectiveResolvedUrl };
+    const isYouTubeMedia =
+      isYouTubeUrl(payload.url, payload.platform) &&
+      (payload.category === 'video' || payload.category === 'audio');
+    const isHighResUnmatchedYouTube =
+      isYouTubeMedia &&
+      !capabilities?.ytdlpAvailable &&
+      !payload.directMatch &&
+      (payload.formatId === '2160p' || payload.formatId === '1080p');
+
+    // Automatically open Fast HD Download Mirror for YouTube 1080p/4K or missing direct stream URLs
+    if (isYouTubeMedia && (!payload.resolvedUrl || isHighResUnmatchedYouTube)) {
+      triggerYouTubeMirror(payload.url);
+      setProbeResult(null);
+      setUrlInput('');
+      return;
+    }
 
     const createLocalJob = () => {
       const now = Date.now();
       const id = `local-${now}-${Math.random().toString(36).slice(2, 8)}`;
-      const hasUrl = Boolean(effectivePayload.resolvedUrl);
+      const hasUrl = Boolean(payload.resolvedUrl);
       const localJob: DownloadJob = {
         id,
-        url: effectivePayload.url,
-        resolvedUrl: effectivePayload.resolvedUrl,
-        filename: effectivePayload.filename,
-        title: effectivePayload.title,
-        platform: effectivePayload.platform,
-        category: effectivePayload.category,
-        formatId: effectivePayload.formatId,
-        formatLabel: effectivePayload.formatLabel,
-        container: effectivePayload.container,
-        thumbnailUrl: effectivePayload.thumbnailUrl,
-        status: !hasUrl ? 'error' : effectivePayload.startImmediately ? 'probing' : 'paused',
-        totalBytes: effectivePayload.sizeBytes || 0,
+        url: payload.url,
+        resolvedUrl: payload.resolvedUrl,
+        filename: payload.filename,
+        title: payload.title,
+        platform: payload.platform,
+        category: payload.category,
+        formatId: payload.formatId,
+        formatLabel: payload.formatLabel,
+        container: payload.container,
+        thumbnailUrl: payload.thumbnailUrl,
+        status: !hasUrl ? 'error' : payload.startImmediately ? 'probing' : 'paused',
+        totalBytes: payload.sizeBytes || 0,
         downloadedBytes: 0,
         progress: 0,
         speedBps: 0,
         etaSec: null,
-        connections: Math.min(16, Math.max(1, effectivePayload.connections || settings.maxConnections)),
-        resumable: hasUrl && !isPcEngineStreamUrl(effectivePayload.resolvedUrl),
+        connections: Math.min(16, Math.max(1, payload.connections || settings.maxConnections)),
+        resumable: hasUrl,
         segments: [],
         speedHistory: [],
         createdAt: now,
@@ -530,15 +490,15 @@ export default function App() {
         completedAt: null,
         errorMessage: hasUrl
           ? null
-          : 'No direct stream URL extracted. Add a personal Cobalt API URL in Settings or use PC Setup (yt-dlp).',
-        engine: isPcEngineStreamUrl(effectivePayload.resolvedUrl) ? 'yt-dlp' : 'direct-http',
+          : 'Could not extract a direct stream link. Try another link or add a personal Cobalt API URL in Settings.',
+        engine: 'direct-http',
         hasOutputFile: false,
         localOnly: true,
       };
       setLocalJobs((prev) => [localJob, ...prev]);
       setProbeResult(null);
       setUrlInput('');
-      if (hasUrl && effectivePayload.startImmediately) {
+      if (hasUrl && payload.startImmediately) {
         startTurboDownload(
           localJob,
           (updated) => {
@@ -558,21 +518,22 @@ export default function App() {
               showToast(updated.errorMessage, 'error');
             }
           },
-          backendAvailable
+          backendAvailable,
+          (mirrorJob) => {
+            autoSavedJobIdsRef.current.add(mirrorJob.id);
+            setLocalJobs((prev) => prev.map((j) => (j.id === mirrorJob.id ? mirrorJob : j)));
+            triggerYouTubeMirror(mirrorJob.url);
+          }
         );
-        showToast(
-          isPcEngineStreamUrl(effectivePayload.resolvedUrl)
-            ? `Downloading via PC Engine: ${effectivePayload.filename}`
-            : `Starting Turbo download: ${effectivePayload.filename}`
-        );
+        showToast(`Starting Turbo download: ${payload.filename}`);
       } else if (hasUrl) {
-        showToast(`Added ${effectivePayload.filename} to queue`);
+        showToast(`Added ${payload.filename} to queue`);
       } else {
-        showToast(localJob.errorMessage || 'Could not extract stream URL.', 'error');
+        showToast(localJob.errorMessage || 'Could not start download.', 'error');
       }
     };
 
-    if (!backendAvailable || pcEngineStatus.online || isPcEngineStreamUrl(effectivePayload.resolvedUrl)) {
+    if (!backendAvailable) {
       createLocalJob();
       return;
     }
@@ -590,6 +551,12 @@ export default function App() {
         return;
       }
       if (!parsed.isJson || !res.ok || !parsed.data?.job) {
+        if (isYouTubeMedia) {
+          triggerYouTubeMirror(payload.url);
+          setProbeResult(null);
+          setUrlInput('');
+          return;
+        }
         throw new Error(parsed.data?.error || 'Could not start download.');
       }
       setProbeResult(null);
@@ -600,7 +567,13 @@ export default function App() {
           : `Added ${parsed.data.job.filename} to queue`
       );
     } catch (err: any) {
-      showToast(err?.message || 'Failed to add download.', 'error');
+      if (isYouTubeMedia) {
+        triggerYouTubeMirror(payload.url);
+        setProbeResult(null);
+        setUrlInput('');
+      } else {
+        showToast(err?.message || 'Failed to add download.', 'error');
+      }
     }
   };
 
@@ -617,7 +590,7 @@ export default function App() {
     let added = 0;
     for (const u of urls) {
       try {
-        if (!pcEngineStatus.online && backendAvailable) {
+        if (backendAvailable) {
           const res = await fetch('/api/downloads', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -642,19 +615,19 @@ export default function App() {
             continue;
           }
         }
-        const probed = pcEngineStatus.online
-          ? await probeViaPcEngine(u)
-          : await extractMediaClient(u, settings.customCobaltUrl);
+        const probed = await extractMediaClient(u, settings.customCobaltUrl);
         if (!probed) continue;
         const matchFmt =
           probed.formats.find((f) => f.id === options.formatId && f.sourceUrl) ||
           probed.formats.find((f) => f.category === options.category && f.directMatch) ||
           probed.formats.find((f) => f.category === options.category && f.sourceUrl) ||
           probed.formats.find((f) => f.sourceUrl);
-        const resolvedUrl =
-          pcEngineStatus.online && (options.category === 'video' || options.category === 'audio')
-            ? buildPcEngineStreamUrl(u, matchFmt?.id || options.formatId, probed.title)
-            : matchFmt?.sourceUrl || (probed.isDirectMedia ? probed.url : null);
+        const resolvedUrl = matchFmt?.sourceUrl || (probed.isDirectMedia ? probed.url : null);
+        if (!resolvedUrl && isYouTubeUrl(u, probed.platform) && options.category !== 'image') {
+          triggerYouTubeMirror(u);
+          added++;
+          continue;
+        }
         const now = Date.now();
         const localJob: DownloadJob = {
           id: `local-${now}-${Math.random().toString(36).slice(2, 8)}`,
@@ -681,7 +654,7 @@ export default function App() {
           createdAt: now,
           updatedAt: now,
           completedAt: null,
-          errorMessage: resolvedUrl ? null : 'No direct stream URL extracted.',
+          errorMessage: resolvedUrl ? null : 'Could not extract a direct stream link.',
           engine: 'direct-http',
           hasOutputFile: false,
           localOnly: true,
@@ -701,7 +674,12 @@ export default function App() {
                 showToast(`Saved to Downloads: ${updated.filename}`);
               }
             },
-            backendAvailable
+            backendAvailable,
+            (mirrorJob) => {
+              autoSavedJobIdsRef.current.add(mirrorJob.id);
+              setLocalJobs((prev) => prev.map((j) => (j.id === mirrorJob.id ? mirrorJob : j)));
+              triggerYouTubeMirror(mirrorJob.url);
+            }
           );
         }
       } catch {
@@ -742,7 +720,12 @@ export default function App() {
               (updated) => {
                 setLocalJobs((prev) => prev.map((j) => (j.id === updated.id ? updated : j)));
               },
-              backendAvailable
+              backendAvailable,
+              (mirrorJob) => {
+                autoSavedJobIdsRef.current.add(mirrorJob.id);
+                setLocalJobs((prev) => prev.map((j) => (j.id === mirrorJob.id ? mirrorJob : j)));
+                triggerYouTubeMirror(mirrorJob.url);
+              }
             );
           }
         }
@@ -1025,12 +1008,6 @@ export default function App() {
                     })}
                   </div>
                   <div className="flex flex-wrap items-center gap-3 shrink-0">
-                    {pcEngineStatus.online && (
-                      <span className="inline-flex items-center gap-1.5 rounded-md border border-emerald-500/35 bg-emerald-500/12 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300 whitespace-nowrap">
-                        <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                        <span>PC Engine Connected</span>
-                      </span>
-                    )}
                     <span className="inline-flex items-center gap-1 font-mono tabular-nums text-blue-600 dark:text-blue-400 whitespace-nowrap">
                       <Zap className="h-3.5 w-3.5" />
                       Turbo {settings.maxConnections}×
@@ -1064,7 +1041,7 @@ export default function App() {
                 <ProbePanel
                   probe={probeResult}
                   defaultConnections={settings.maxConnections}
-                  ytdlpAvailable={Boolean(capabilities?.ytdlpAvailable || pcEngineStatus.online)}
+                  ytdlpAvailable={Boolean(capabilities?.ytdlpAvailable)}
                   initialCategory={preferredCategory}
                   initialQuality={preferredQuality}
                   onClose={() => {
@@ -1077,6 +1054,7 @@ export default function App() {
                     setDubJob(null);
                     setActiveView('dub');
                   }}
+                  onOpenMirror={(targetUrl, mirror) => triggerYouTubeMirror(targetUrl, mirror)}
                   onStartDownload={handleStartDownload}
                 />
               )}
@@ -1145,13 +1123,7 @@ export default function App() {
             />
           )}
 
-          {activeView === 'integration' && (
-            <IntegrationView
-              pcEngineStatus={pcEngineStatus}
-              checkingPcEngine={checkingPcEngine}
-              onRecheckPcEngine={() => void refreshPcEngine(true)}
-            />
-          )}
+          {activeView === 'integration' && <IntegrationView />}
 
           {activeView === 'converter' && (
             <ConverterView

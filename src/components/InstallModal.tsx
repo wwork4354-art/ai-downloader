@@ -122,7 +122,7 @@ export function InstallModal({ onClose, onOpenIntegration }: InstallModalProps) 
           {tab === 'pc' && (
             <>
               <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-                Download the complete <strong>PC Setup Bundle (.zip)</strong> for Windows, macOS, and Linux. It includes a Desktop shortcut launcher, automatic <span className="font-mono text-xs">yt-dlp</span> + <span className="font-mono text-xs">FFmpeg</span> installer (unlocking 4K/1080p/MP3 across all 8 platforms), and the floating YouTube browser extension.
+                Download the complete <strong>PC Setup Bundle (.zip)</strong> for Windows, macOS, and Linux. It includes a Desktop shortcut launcher and the floating YouTube browser extension for instant 1-click downloads across all platforms.
               </p>
 
               <ol className="space-y-1.5 text-xs text-slate-600 dark:text-slate-400 list-decimal list-inside rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0B0F17] p-3.5">

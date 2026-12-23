@@ -668,7 +668,7 @@ async function probeSingleCobaltServer(endpoint: string): Promise<CobaltTestResu
       authStatus: 'unknown',
       message: timedOut
         ? `${host} timed out after 6 seconds. Try another instance.`
-        : `Could not reach ${host} (network error or CORS blocked).`,
+        : `Could not reach ${host} (network unavailable).`,
     };
   }
 }
@@ -1247,7 +1247,7 @@ async function tryPipedYouTubeClient(
         canDownloadDirectly: hasMuxedVideo || audioSorted.length > 0,
         note: hasMuxedVideo
           ? `Combined progressive MP4 (video + audio) extracted via ${host}.`
-          : `Only audio-only streams were returned by ${host} (no combined MP4). Switch to Audio or use the PC Local Engine (yt-dlp) for full HD MP4.`,
+          : `Full HD/4K MP4 downloads for this video open automatically in the Fast HD Mirror.`,
       };
 
       if (hasMuxedVideo) {
@@ -1435,7 +1435,7 @@ async function tryInvidiousYouTubeClient(
         canDownloadDirectly: hasMuxedVideo || audioStreams.length > 0,
         note: hasMuxedVideo
           ? `Combined progressive MP4 (video + audio) extracted via Invidious (${host}).`
-          : `Only audio-only streams were returned by Invidious (${host}). Switch to Audio or use the PC Local Engine (yt-dlp) for full HD MP4.`,
+          : `Full HD/4K MP4 downloads for this video open automatically in the Fast HD Mirror.`,
       };
 
       if (hasMuxedVideo) {
