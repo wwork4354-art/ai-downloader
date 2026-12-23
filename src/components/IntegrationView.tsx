@@ -252,7 +252,7 @@ export function IntegrationView({
         </div>
 
         <p className="text-[11px] text-slate-500 dark:text-slate-400">
-          Automatic FFmpeg included: <span className="font-mono">imageio-ffmpeg</span> is installed by the launcher so 1080p Full HD, 4K MP4 merging, and 320kbps MP3 work with zero manual setup. If FFmpeg is unavailable, it automatically falls back to the best single-file MP4 (<span className="font-mono">best[ext=mp4]/best</span>).
+          Automatic FFmpeg included: <span className="font-mono">imageio-ffmpeg</span> is installed by the launcher so 1080p Full HD, 4K MP4 merging, and 320kbps MP3 work with zero manual setup. If FFmpeg is unavailable, it automatically falls back to the best single-file stream (<span className="font-mono">best[height&lt;=...]/best</span>).
         </p>
       </section>
 

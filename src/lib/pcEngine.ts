@@ -217,7 +217,7 @@ export async function probeViaPcEngine(
     ],
     note: data.ffmpegAvailable
       ? 'Full PC engine active with ffmpeg (4K/1080p MP4 merging & MP3 conversion ready).'
-      : 'PC engine active in single-file progressive MP4 mode (best[ext=mp4]/best). Re-run start-salman-jatt-pc.bat to enable bundled imageio-ffmpeg for 1080p/4K merging.',
+      : 'PC engine active in single-file mode (best[height<=...]/best). Re-run start-salman-jatt-pc.bat to enable bundled imageio-ffmpeg for 1080p/4K merging.',
     canDownloadDirectly: true,
   };
 }
@@ -253,7 +253,7 @@ except ImportError:
 
 HOST = "127.0.0.1"
 PORT = 8765
-ENGINE_VERSION = "1.2.1"
+ENGINE_VERSION = "1.2.2"
 
 app = Flask(__name__)
 CORS(app, resources={r"/*": {"origins": "*"}}, supports_credentials=False)
@@ -375,15 +375,10 @@ def pick_video_format_selector(quality: str, ffmpeg_ok: bool) -> str:
     height_map = {p[0]: p[1] for p in VIDEO_PRESETS}
     h = height_map.get(quality, 720)
     if ffmpeg_ok:
-        return (
-            f"bestvideo[height<={h}][ext=mp4]+bestaudio[ext=m4a]/"
-            f"bestvideo[height<={h}]+bestaudio[ext=m4a]/"
-            f"bestvideo[height<={h}]+bestaudio/"
-            f"best[height<={h}][ext=mp4]/"
-            f"best[ext=mp4]/best"
-        )
-    # Without ffmpeg: always use the highest available single-file progressive MP4 (never separate video+audio)
-    return "best[ext=mp4]/best"
+        # Broad, resilient fallback chain without strict [ext=mp4] or [vcodec^=avc1] filters
+        return f"bestvideo[height<={h}]+bestaudio/best[height<={h}]/best"
+    # Without ffmpeg: pick the best single-file combined stream without merging
+    return f"best[height<={h}]/best"
 
 
 @app.route("/health", methods=["GET"])
@@ -564,7 +559,7 @@ def stream():
 
     if is_audio:
         bitrate = "320" if quality == "audio_320" else "128"
-        ydl_opts["format"] = "bestaudio/best" if ffmpeg_ok else "bestaudio[ext=m4a]/best[ext=mp4]/bestaudio/best"
+        ydl_opts["format"] = "bestaudio/best"
         if ffmpeg_ok:
             ydl_opts["postprocessors"] = [{
                 "key": "FFmpegExtractAudio",
@@ -581,13 +576,14 @@ def stream():
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
             info = ydl.extract_info(target_url, download=True)
     except Exception as first_exc:
-        # Clean any partial files before retrying with universal single-file fallback
+        # Clean any partial files before retrying with universal unfiltered fallback
         for f in os.listdir(tmp_dir):
             try:
                 os.remove(os.path.join(tmp_dir, f))
             except OSError:
                 pass
 
+        max_h = next((p[1] for p in VIDEO_PRESETS if p[0] == quality), 720)
         fallback_opts: dict = {
             "outtmpl": out_tmpl,
             "quiet": True,
@@ -595,7 +591,7 @@ def stream():
             "noplaylist": True,
             "socket_timeout": 30,
             "retries": 3,
-            "format": "bestaudio[ext=m4a]/best[ext=mp4]/best" if is_audio else "best[ext=mp4]/best",
+            "format": "bestaudio/best" if is_audio else f"best[height<={max_h}]/best",
         }
         try:
             with yt_dlp.YoutubeDL(fallback_opts) as ydl:
