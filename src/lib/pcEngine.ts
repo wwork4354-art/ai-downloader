@@ -31,6 +31,13 @@ export function isPcEngineStreamUrl(url?: string | null): boolean {
   return url.startsWith(`${PC_ENGINE_URL}/`);
 }
 
+export function buildPcEngineStreamUrl(targetUrl: string, quality: string, title?: string): string {
+  const encodedUrl = encodeURIComponent(targetUrl);
+  const encodedQuality = encodeURIComponent(quality || '720p');
+  const encodedTitle = encodeURIComponent(safeFilename(title || 'salman-jatt-media'));
+  return `${PC_ENGINE_URL}/stream?url=${encodedUrl}&quality=${encodedQuality}&title=${encodedTitle}`;
+}
+
 function detectPlatform(url: string): { id: PlatformId; name: string } {
   const lower = url.toLowerCase();
   if (/(youtube\.com|youtu\.be)/.test(lower)) return { id: 'youtube', name: 'YouTube' };
@@ -114,7 +121,10 @@ export async function probeViaPcEngine(
   );
   const parsed = await safeReadJson<PcEngineProbePayload>(res);
   if (!parsed.isJson || !parsed.data || !res.ok || parsed.data.ok === false) {
-    return null;
+    const reason =
+      parsed.data?.error ||
+      `PC Local Engine returned HTTP ${res.status} while inspecting this URL.`;
+    throw new Error(reason);
   }
 
   const data = parsed.data;
@@ -131,13 +141,11 @@ export async function probeViaPcEngine(
   if (hasServerFormats) {
     formats = serverFormats.map((f) => ({
       ...f,
+      // Always route video & audio streams exclusively through PC Local Engine (never raw googlevideo.com)
       sourceUrl:
-        f.sourceUrl ||
-        (f.category === 'image'
-          ? data.thumbnailUrl || undefined
-          : `${PC_ENGINE_URL}/stream?url=${encodedUrl}&quality=${encodeURIComponent(
-              f.id
-            )}&title=${encodedTitle}`),
+        f.category === 'image'
+          ? f.sourceUrl || data.thumbnailUrl || undefined
+          : buildPcEngineStreamUrl(targetUrl, f.id, baseName),
     }));
   } else {
     formats = [
@@ -242,12 +250,17 @@ import yt_dlp
 
 HOST = "127.0.0.1"
 PORT = 8765
-ENGINE_VERSION = "1.0.0"
+ENGINE_VERSION = "1.1.0"
 
 app = Flask(__name__)
 CORS(app, resources={r"/*": {"origins": "*"}}, supports_credentials=False)
 
-FFMPEG_AVAILABLE = shutil.which("ffmpeg") is not None
+
+def is_ffmpeg_available() -> bool:
+    return shutil.which("ffmpeg") is not None
+
+
+FFMPEG_AVAILABLE = is_ffmpeg_available()
 
 VIDEO_PRESETS = [
     ("2160p", 2160, "4K (2160p MP4)", "4K MP4"),
@@ -335,27 +348,34 @@ def pick_best_size(formats: list[dict], max_height: int) -> int | None:
     return best
 
 
-def pick_video_format_selector(quality: str) -> str:
+def pick_video_format_selector(quality: str, ffmpeg_ok: bool) -> str:
     height_map = {p[0]: p[1] for p in VIDEO_PRESETS}
     h = height_map.get(quality, 720)
-    if FFMPEG_AVAILABLE:
+    if ffmpeg_ok:
         return (
             f"bestvideo[height<={h}][ext=mp4]+bestaudio[ext=m4a]/"
             f"bestvideo[height<={h}]+bestaudio/"
-            f"best[height<={h}][ext=mp4]/best[height<={h}]/best"
+            f"best[height<={h}][ext=mp4][acodec!=none][vcodec!=none]/"
+            f"best[ext=mp4]/best"
         )
-    return f"best[height<={h}][ext=mp4]/best[height<={h}]/best[ext=mp4]/best"
+    # Without ffmpeg: strictly select best single-file progressive MP4 (video + audio together)
+    return (
+        f"best[height<={h}][ext=mp4][acodec!=none][vcodec!=none]/"
+        f"best[ext=mp4][acodec!=none][vcodec!=none]/"
+        f"best[ext=mp4]/best"
+    )
 
 
 @app.route("/health", methods=["GET"])
 def health():
+    ffmpeg_ok = is_ffmpeg_available()
     return jsonify({
         "ok": True,
         "status": "ok",
         "engine": "salman-jatt-pc",
         "version": ENGINE_VERSION,
         "ytdlpVersion": get_ytdlp_version(),
-        "ffmpegAvailable": FFMPEG_AVAILABLE,
+        "ffmpegAvailable": ffmpeg_ok,
         "host": f"http://{HOST}:{PORT}",
     })
 
@@ -426,7 +446,8 @@ def probe():
             "sourceUrl": f"http://{HOST}:{PORT}/stream?url={encoded_url}&quality={preset_id}&title={encoded_title}",
         })
 
-    audio_ext = "mp3" if FFMPEG_AVAILABLE else "m4a"
+    ffmpeg_ok = is_ffmpeg_available()
+    audio_ext = "mp3" if ffmpeg_ok else "m4a"
     formats_out.append({
         "id": "audio_320",
         "label": "High Audio (320kbps MP3)",
@@ -471,11 +492,11 @@ def probe():
         "category": "video",
         "formats": formats_out,
         "ytdlpVersion": get_ytdlp_version(),
-        "ffmpegAvailable": FFMPEG_AVAILABLE,
+        "ffmpegAvailable": ffmpeg_ok,
     })
 
 
-@app.route("/stream", methods=["GET"])
+@app.route("/stream", methods=["GET", "HEAD"])
 def stream():
     target_url = str(request.args.get("url") or "").strip()
     quality = str(request.args.get("quality") or "720p").strip()
@@ -486,10 +507,24 @@ def stream():
     if quality not in ALLOWED_QUALITIES:
         quality = "720p"
 
+    is_audio = quality.startswith("audio_")
+    ffmpeg_ok = is_ffmpeg_available()
+
+    # Fast HEAD response so browsers never trigger duplicate yt-dlp downloads
+    if request.method == "HEAD":
+        ext = ("mp3" if ffmpeg_ok else "m4a") if is_audio else "mp4"
+        head_name = f"{safe_filename(title_hint or 'salman-jatt-media')}.{ext}"
+        ascii_name = head_name.encode("ascii", "ignore").decode("ascii").strip() or f"salman-jatt-media.{ext}"
+        resp = Response("", status=200)
+        resp.headers["Content-Type"] = "audio/mpeg" if ext == "mp3" else "audio/mp4" if ext == "m4a" else "video/mp4"
+        resp.headers["Content-Disposition"] = f'attachment; filename="{ascii_name}"; filename*=UTF-8\'\'{quote(head_name)}'
+        resp.headers["X-Content-Type-Options"] = "nosniff"
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
+
     tmp_dir = tempfile.mkdtemp(prefix="sj_pc_")
     out_tmpl = os.path.join(tmp_dir, "media.%(ext)s")
 
-    is_audio = quality.startswith("audio_")
     ydl_opts: dict = {
         "outtmpl": out_tmpl,
         "quiet": True,
@@ -501,24 +536,43 @@ def stream():
 
     if is_audio:
         bitrate = "320" if quality == "audio_320" else "128"
-        ydl_opts["format"] = "bestaudio/best"
-        if FFMPEG_AVAILABLE:
+        ydl_opts["format"] = "bestaudio/best" if ffmpeg_ok else "bestaudio[ext=m4a]/best[ext=mp4]/bestaudio/best"
+        if ffmpeg_ok:
             ydl_opts["postprocessors"] = [{
                 "key": "FFmpegExtractAudio",
                 "preferredcodec": "mp3",
                 "preferredquality": bitrate,
             }]
     else:
-        ydl_opts["format"] = pick_video_format_selector(quality)
-        if FFMPEG_AVAILABLE:
+        ydl_opts["format"] = pick_video_format_selector(quality, ffmpeg_ok)
+        if ffmpeg_ok:
             ydl_opts["merge_output_format"] = "mp4"
 
+    info = None
     try:
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
             info = ydl.extract_info(target_url, download=True)
-    except Exception as exc:
-        shutil.rmtree(tmp_dir, ignore_errors=True)
-        return jsonify({"ok": False, "error": f"Download failed: {exc}"}), 500
+    except Exception as first_exc:
+        # Automatic fallback to best single-file progressive MP4 if requested format is unavailable or ffmpeg is missing
+        if not is_audio:
+            try:
+                fallback_opts = {
+                    "outtmpl": out_tmpl,
+                    "quiet": True,
+                    "no_warnings": True,
+                    "noplaylist": True,
+                    "socket_timeout": 30,
+                    "retries": 3,
+                    "format": "best[ext=mp4]/best",
+                }
+                with yt_dlp.YoutubeDL(fallback_opts) as ydl:
+                    info = ydl.extract_info(target_url, download=True)
+            except Exception as exc:
+                shutil.rmtree(tmp_dir, ignore_errors=True)
+                return jsonify({"ok": False, "error": f"Download failed: {exc}"}), 500
+        else:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+            return jsonify({"ok": False, "error": f"Download failed: {first_exc}"}), 500
 
     # Find the produced file inside tmp_dir
     files = [
@@ -532,10 +586,11 @@ def stream():
 
     files.sort(key=lambda p: os.path.getsize(p), reverse=True)
     file_path = files[0]
-    ext = os.path.splitext(file_path)[1].lstrip(".").lower() or ("mp3" if is_audio else "mp4")
+    ext = os.path.splitext(file_path)[1].lstrip(".").lower() or ("mp3" if (is_audio and ffmpeg_ok) else "mp4")
 
     raw_title = title_hint or (info.get("title") if isinstance(info, dict) else "") or "salman-jatt-media"
     download_name = f"{safe_filename(str(raw_title))}.{ext}"
+    ascii_name = download_name.encode("ascii", "ignore").decode("ascii").strip() or f"salman-jatt-media.{ext}"
 
     mime_map = {
         "mp4": "video/mp4",
@@ -555,6 +610,11 @@ def stream():
         download_name=download_name,
         conditional=True,
     )
+    response.headers["Content-Disposition"] = (
+        f'attachment; filename="{ascii_name}"; filename*=UTF-8\'\'{quote(download_name)}'
+    )
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Cache-Control"] = "no-store"
 
     def _cleanup():
         shutil.rmtree(tmp_dir, ignore_errors=True)

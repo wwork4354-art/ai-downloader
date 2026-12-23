@@ -308,6 +308,16 @@ async function fetchSegment(session: TurboSession, seg: TurboSegmentBuffer): Pro
         seg.status = 'complete';
         return 'done';
       }
+      if (isPcEngineDownloadUrl(session.url)) {
+        try {
+          const errJson = await res.json();
+          if (errJson && typeof errJson.error === 'string' && errJson.error.trim()) {
+            session.job.errorMessage = errJson.error.trim();
+          }
+        } catch {
+          session.job.errorMessage = `PC Local Engine returned HTTP ${res.status}.`;
+        }
+      }
       seg.status = 'error';
       return 'error';
     }
@@ -390,13 +400,15 @@ async function runSession(session: TurboSession): Promise<void> {
   };
   emitUpdate(session);
 
-  // Probe headers once on initial start
+  // Probe headers once on initial start (SKIP HEAD/Range probes for PC Local Engine
+  // so http://127.0.0.1:8765/stream invokes yt-dlp exactly once at full speed)
   if (session.segments.length === 0) {
     let supportsRanges = false;
     let totalBytes = session.totalBytes;
     let mimeType = session.mimeType;
 
-    try {
+    if (!isPcEngineDownloadUrl(session.url)) {
+      try {
       const headCtrl = new AbortController();
       const headTimer = window.setTimeout(() => headCtrl.abort(), 5000);
       const headRes = await fetch(session.url, { method: 'HEAD', signal: headCtrl.signal });
@@ -438,6 +450,7 @@ async function runSession(session: TurboSession): Promise<void> {
         // Cross-origin CORS blocked range/fetch -> retry via public CORS proxy fallback
         handleDirectFallbackOrFail(session, 'CORS blocked parallel fetch');
         return;
+      }
       }
     }
 

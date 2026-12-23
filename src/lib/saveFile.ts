@@ -193,6 +193,16 @@ async function fetchAsBlobAndDownload(
 ): Promise<FetchOutcome> {
   const res = await fetch(url, { method: 'GET', cache: 'no-store' });
   if (!res.ok && res.status !== 206) {
+    if (isPcEngineDownloadUrl(url)) {
+      try {
+        const errJson = await res.json();
+        if (errJson && typeof errJson.error === 'string' && errJson.error.trim()) {
+          return { status: 'invalid', error: errJson.error.trim() };
+        }
+      } catch {
+        return { status: 'invalid', error: `PC Local Engine returned HTTP ${res.status}.` };
+      }
+    }
     return { status: 'retry' };
   }
 
