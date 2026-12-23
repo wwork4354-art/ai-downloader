@@ -366,6 +366,44 @@ async function runFfmpegConvertFile(
   });
 }
 
+async function runFfmpegMuxStreams(
+  videoPath: string,
+  audioPath: string,
+  outputPath: string
+): Promise<void> {
+  const execFfmpeg = (args: string[]) =>
+    new Promise<void>((resolve, reject) => {
+      const proc = spawn('ffmpeg', args, { stdio: ['ignore', 'ignore', 'pipe'] });
+      let stderr = '';
+      proc.stderr.on('data', (chunk) => {
+        stderr += String(chunk);
+        if (stderr.length > 4000) stderr = stderr.slice(-4000);
+      });
+      proc.on('error', reject);
+      proc.on('close', (code) => {
+        if (code === 0) resolve();
+        else reject(new Error(`FFmpeg mux exited with code ${code}: ${stderr.slice(-260)}`));
+      });
+    });
+
+  try {
+    // Fast lossless stream copy first (preserves 4K/1080p quality with zero re-encode delay)
+    await execFfmpeg([
+      '-y', '-i', videoPath, '-i', audioPath,
+      '-map', '0:v:0', '-map', '1:a:0',
+      '-c', 'copy', '-shortest', '-movflags', '+faststart', outputPath,
+    ]);
+  } catch {
+    // Fallback: re-encode audio track to AAC for guaranteed MP4/VLC compatibility
+    await execFfmpeg([
+      '-y', '-i', videoPath, '-i', audioPath,
+      '-map', '0:v:0', '-map', '1:a:0',
+      '-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k',
+      '-shortest', '-movflags', '+faststart', outputPath,
+    ]);
+  }
+}
+
 async function runYtdlpJob(job: InternalJob, ytdlpPath: string): Promise<void> {
   fs.mkdirSync(job.partDir, { recursive: true });
   const baseName = sanitizeFilename(job.filename.replace(/\.[a-z0-9]{2,5}$/i, ''));
@@ -583,7 +621,23 @@ async function startJobExecution(job: InternalJob) {
     const finalDest = resolveSafeChildPath(job.partDir, finalName);
 
     const ffmpegVersion = await findFfmpegVersion();
-    if (needsConvert && ffmpegVersion) {
+    if (job.audioUrl && ffmpegVersion && job.category === 'video') {
+      await validatePublicHttpUrl(job.audioUrl);
+      const audioDest = resolveSafeChildPath(job.partDir, `audio-${job.id}`);
+      const { response: aRes } = await safeFetch(job.audioUrl, { method: 'GET' }, 4, 20000);
+      if (!aRes.ok || !aRes.body) {
+        fs.rmSync(rawDest, { force: true });
+        throw new Error(`Could not fetch adaptive audio track (HTTP ${aRes.status}).`);
+      }
+      const aws = fs.createWriteStream(audioDest);
+      await pipeline(Readable.fromWeb(aRes.body as any), aws);
+      try {
+        await runFfmpegMuxStreams(rawDest, audioDest, finalDest);
+      } finally {
+        fs.rmSync(rawDest, { force: true });
+        fs.rmSync(audioDest, { force: true });
+      }
+    } else if (needsConvert && ffmpegVersion) {
       await runFfmpegConvertFile(rawDest, finalDest, job.formatId, job.category);
       fs.rmSync(rawDest, { force: true });
     } else {
@@ -601,7 +655,7 @@ async function startJobExecution(job: InternalJob) {
       if (stat.size <= 100000) {
         fs.rmSync(finalDest, { force: true });
         throw new Error(
-          'Downloaded media is too small (100 KB or less) and would play blank in VLC. Try another quality or use the PC Local Engine (yt-dlp).'
+          'Downloaded media is too small (100 KB or less) and would play blank in VLC. Try another quality or configure a Cobalt API URL in Settings.'
         );
       }
       const fd = fs.openSync(finalDest, 'r');
@@ -626,7 +680,7 @@ async function startJobExecution(job: InternalJob) {
         if (!['ftyp', 'moov', 'mdat', 'free', 'wide', 'skip', 'styp'].includes(box)) {
           fs.rmSync(finalDest, { force: true });
           throw new Error(
-            'Downloaded file is not a valid MP4/M4A video container. Try another quality or use the PC Local Engine (yt-dlp).'
+            'Downloaded file is not a valid MP4/M4A video container. Try another quality or configure a Cobalt API URL in Settings.'
           );
         }
       }
@@ -807,6 +861,10 @@ async function startServer() {
       if (resolvedUrl) {
         await validatePublicHttpUrl(resolvedUrl);
       }
+      const audioUrl = body.audioUrl ? String(body.audioUrl).trim() : null;
+      if (audioUrl) {
+        await validatePublicHttpUrl(audioUrl);
+      }
 
       const detected = detectPlatform(rawUrl);
       const category: MediaCategory =
@@ -845,6 +903,7 @@ async function startServer() {
         id,
         url: rawUrl,
         resolvedUrl: resolvedUrl || (detected.id === 'direct' ? rawUrl : null),
+        audioUrl,
         filename,
         title: baseTitle,
         platform: (body.platform as PlatformId) || detected.id,

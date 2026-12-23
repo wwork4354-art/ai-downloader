@@ -8,7 +8,6 @@ import {
   triggerAnchorDownload,
   validateMediaBlob,
 } from './saveFile';
-import { isYouTubeUrl } from './youtubeMirror';
 
 interface TurboSegmentBuffer {
   index: number;
@@ -41,7 +40,6 @@ interface TurboSession {
   lastSampleTime: number;
   sampleTimer: number | null;
   onUpdate: (job: DownloadJob) => void;
-  onMirrorFallback?: (job: DownloadJob) => void;
 }
 
 const activeSessions = new Map<string, TurboSession>();
@@ -150,32 +148,6 @@ function failSession(session: TurboSession, message: string) {
     seg.chunks = [];
     seg.status = 'error';
     seg.speedBps = 0;
-  }
-
-  // Automatically hand off blocked YouTube media to Fast HD Download Mirror instead of showing CORS/stream errors
-  if (
-    session.onMirrorFallback &&
-    isYouTubeUrl(session.job.url, session.job.platform) &&
-    session.job.category !== 'image' &&
-    session.job.category !== 'file'
-  ) {
-    const mirrorJob: DownloadJob = {
-      ...session.job,
-      status: 'completed',
-      progress: 100,
-      speedBps: 0,
-      etaSec: 0,
-      completedAt: Date.now(),
-      hasOutputFile: false,
-      blobUrl: undefined,
-      errorMessage: null,
-      segments: [],
-    };
-    session.completed = true;
-    session.job = mirrorJob;
-    activeSessions.delete(session.job.id);
-    session.onMirrorFallback(mirrorJob);
-    return;
   }
 
   session.completed = false;
@@ -301,7 +273,7 @@ function handleDirectFallbackOrFail(session: TurboSession, reason: string) {
 
   failSession(
     session,
-    'Stream could not be fetched directly in the browser. Try another quality or Fast HD Mirror.'
+    'Stream could not be fetched directly in the browser. Try another quality or add a personal Cobalt API URL in Settings.'
   );
 }
 
@@ -463,7 +435,7 @@ async function runSession(session: TurboSession): Promise<void> {
           return;
         }
       } catch {
-        // Cross-origin fetch blocked -> retry via public CORS proxy fallback (or YouTube Fast HD Mirror)
+        // Cross-origin fetch blocked -> retry via public CORS proxy fallback
         handleDirectFallbackOrFail(session, 'Direct browser fetch blocked');
         return;
       }
@@ -491,7 +463,7 @@ async function runSession(session: TurboSession): Promise<void> {
           handleDirectFallbackOrFail(session, 'File >250MB streamed natively by browser');
           return;
         }
-        failSession(session, 'File is over 250 MB. Use the Fast HD Mirror to download directly.');
+        failSession(session, 'File is over 250 MB for in-browser buffering.');
         return;
       }
       const count = Math.min(session.connections, 16, Math.max(2, Math.ceil(totalBytes / (512 * 1024))));
@@ -567,8 +539,7 @@ async function runSession(session: TurboSession): Promise<void> {
 export function startTurboDownload(
   initialJob: DownloadJob,
   onUpdate: (job: DownloadJob) => void,
-  backendAvailable = true,
-  onMirrorFallback?: (job: DownloadJob) => void
+  backendAvailable = true
 ): void {
   const url = initialJob.resolvedUrl || initialJob.url;
   const proxyCandidates = isSameOriginUrl(url) ? [] : getCorsProxyCandidates(url);
@@ -593,7 +564,6 @@ export function startTurboDownload(
     lastSampleTime: Date.now(),
     sampleTimer: null,
     onUpdate,
-    onMirrorFallback,
   };
   activeSessions.set(initialJob.id, session);
   void runSession(session);

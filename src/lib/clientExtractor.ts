@@ -1247,7 +1247,7 @@ async function tryPipedYouTubeClient(
         canDownloadDirectly: hasMuxedVideo || audioSorted.length > 0,
         note: hasMuxedVideo
           ? `Combined progressive MP4 (video + audio) extracted via ${host}.`
-          : `Full HD/4K MP4 downloads for this video open automatically in the Fast HD Mirror.`,
+          : `Audio-only stream returned by ${host}. Add a personal Cobalt API URL in Settings for 1080p/4K MP4.`,
       };
 
       if (hasMuxedVideo) {
@@ -1435,7 +1435,7 @@ async function tryInvidiousYouTubeClient(
         canDownloadDirectly: hasMuxedVideo || audioStreams.length > 0,
         note: hasMuxedVideo
           ? `Combined progressive MP4 (video + audio) extracted via Invidious (${host}).`
-          : `Full HD/4K MP4 downloads for this video open automatically in the Fast HD Mirror.`,
+          : `Audio-only stream returned by Invidious (${host}). Add a personal Cobalt API URL in Settings for 1080p/4K MP4.`,
       };
 
       if (hasMuxedVideo) {

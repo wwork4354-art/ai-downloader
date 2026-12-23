@@ -231,7 +231,7 @@ export function SettingsView({
                 Custom Cobalt API URL (optional)
               </p>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Tried first before automatic multi-server fallbacks (Cobalt pool, Piped, Invidious, TikWM &amp; CORS proxies). Leave blank to test the public pool.
+                Add your own Cobalt API URL to unlock YouTube 1080p/4K and protected social downloads right inside Salman Jatt — no external websites open.
               </p>
             </div>
             <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 shrink-0">
@@ -321,7 +321,7 @@ export function SettingsView({
               <p className="text-xs text-slate-500 dark:text-slate-400 font-mono">
                 {capabilities?.ytdlpAvailable
                   ? `Installed · ${capabilities.ytdlpVersion}`
-                  : 'Optional — Fast HD Mirror handles YouTube automatically'}
+                  : 'Optional — add a Cobalt API URL above or self-host with yt-dlp'}
               </p>
             </div>
           </div>
@@ -329,7 +329,7 @@ export function SettingsView({
 
         <div className="space-y-2">
           <p className="text-xs font-medium text-slate-600 dark:text-slate-400">
-            Self-hosting? You can optionally install yt-dlp on your server — otherwise Salman Jatt uses direct downloads and the Fast HD Mirror automatically:
+            Self-hosting? You can install yt-dlp on your own server to unlock direct 1080p/4K extraction for every platform with zero external sites:
           </p>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
             {installCmds.map((item) => (

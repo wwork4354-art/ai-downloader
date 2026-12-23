@@ -156,19 +156,86 @@ function buildContentScript(appOrigin: string): string {
     (document.head || document.documentElement).appendChild(style);
   }
 
+  function findClosestLink(el, re) {
+    let cur = el;
+    let depth = 0;
+    while (cur && cur !== document.body && depth < 14) {
+      if (cur.querySelectorAll) {
+        const links = cur.querySelectorAll('a[href]');
+        for (const a of links) {
+          const href = a.getAttribute('href') || '';
+          if (re.test(href)) {
+            try {
+              return new URL(href, location.href).toString();
+            } catch {}
+          }
+        }
+      }
+      cur = cur.parentElement;
+      depth++;
+    }
+    return null;
+  }
+
   function resolveTargetUrl(video) {
-    const src = video.currentSrc || video.getAttribute('src') || '';
-    if (/^https?:\\/\\//i.test(src) && !src.startsWith('blob:') && !/youtube\\.com|youtu\\.be/i.test(location.hostname)) {
+    const host = location.hostname.toLowerCase();
+    // 1. YouTube: always use canonical page URL
+    if (/youtube\\.com|youtu\\.be/i.test(host)) {
+      return location.href;
+    }
+    // 2. TikTok feed / profile -> exact video permalink
+    if (/tiktok\\.com/i.test(host)) {
+      const hit = video && findClosestLink(video, /\\/@[^/]+\\/video\\/\\d+/i);
+      if (hit) return hit;
+      if (/\\/video\\/\\d+/i.test(location.pathname)) return location.href;
+    }
+    // 3. Instagram feed / reels -> exact post/reel permalink
+    if (/instagram\\.com/i.test(host)) {
+      const hit = video && findClosestLink(video, /\\/(reel|reels|p|tv)\\/[A-Za-z0-9_-]+/i);
+      if (hit) return hit;
+      if (/\\/(reel|reels|p|tv)\\//i.test(location.pathname)) return location.href;
+    }
+    // 4. Facebook feed / watch / reels -> exact post/reel permalink
+    if (/facebook\\.com|fb\\.watch/i.test(host)) {
+      const hit = video && findClosestLink(video, /\\/(reel|videos|watch)\\/|story_fbid=/i);
+      if (hit) return hit;
+    }
+    // 5. X / Twitter -> tweet status permalink inside article
+    if (/(twitter|x)\\.com/i.test(host)) {
+      const article = video && video.closest ? video.closest('article') : null;
+      const hit = article && findClosestLink(article, /\\/status\\/\\d+/i);
+      if (hit) return hit;
+      if (/\\/status\\/\\d+/i.test(location.pathname)) return location.href;
+    }
+    // 6. Reddit -> post permalink
+    if (/reddit\\.com/i.test(host)) {
+      const post = video && video.closest ? video.closest('shreddit-post, article') : null;
+      const attrLink = post && post.getAttribute && post.getAttribute('permalink');
+      if (attrLink) {
+        try { return new URL(attrLink, location.href).toString(); } catch {}
+      }
+      const hit = post && findClosestLink(post, /\\/comments\\/[A-Za-z0-9]+/i);
+      if (hit) return hit;
+    }
+    // 7. LinkedIn -> post permalink
+    if (/linkedin\\.com/i.test(host)) {
+      const hit = video && findClosestLink(video, /\\/(posts|feed\\/update)\\//i);
+      if (hit) return hit;
+    }
+    // 8. Generic sites: direct non-blob <video> src if playable, else page URL
+    const src = (video && (video.currentSrc || video.getAttribute('src'))) || '';
+    if (/^https?:\\/\\//i.test(src) && !src.startsWith('blob:')) {
       return src;
     }
     return location.href;
   }
 
-  function openInSalmanJatt(url, mode, quality, lang) {
+  function openInSalmanJatt(url, mode, quality, lang, autostart) {
     let target = APP_ORIGIN + '/?url=' + encodeURIComponent(url) + '&auto=1';
     if (mode) target += '&mode=' + encodeURIComponent(mode);
     if (quality) target += '&quality=' + encodeURIComponent(quality);
     if (lang) target += '&lang=' + encodeURIComponent(lang);
+    if (autostart !== false && mode !== 'dub') target += '&autostart=1';
     window.open(target, '_blank', 'noopener,noreferrer');
   }
 
@@ -652,6 +719,7 @@ function send(mode, quality, lang) {
     '&auto=1';
   if (quality) target += '&quality=' + encodeURIComponent(quality);
   if (lang) target += '&lang=' + encodeURIComponent(lang);
+  if (mode !== 'dub') target += '&autostart=1';
   chrome.tabs.create({ url: target });
 }
 
@@ -684,9 +752,9 @@ function buildManifestJson(hasIcon: boolean): string {
   const manifest: Record<string, unknown> = {
     manifest_version: 3,
     name: 'Salman Jatt (SJ) — Video & Audio Downloader',
-    version: '1.5.0',
+    version: '1.6.0',
     description:
-      'IDM-style SJ Salman Jatt extension: unobstructed YouTube header download bar + automatic interception of .exe, .apk, .zip, .rar, .iso, .dmg, .pdf, and media downloads with audio translation.',
+      'IDM-style 1-click downloader for YouTube, TikTok, Instagram, Facebook, X/Twitter, Reddit & LinkedIn. Unobstructed header bar + auto-start 4K/1080p MP4 & MP3.',
     permissions: ['contextMenus', 'activeTab', 'scripting', 'storage'],
     background: {
       service_worker: 'background.js',
@@ -870,10 +938,10 @@ export async function downloadPcSetupZip(rawOrigin?: string): Promise<void> {
 export function downloadUserscript(rawOrigin?: string): void {
   const appOrigin = normalizeOrigin(rawOrigin);
   const script = `// ==UserScript==
-// @name         Salman Jatt (SJ) — IDM YouTube & Media Grabber
+// @name         Salman Jatt (SJ) — IDM 1-Click Media Grabber
 // @namespace    ${appOrigin}
-// @version      1.5.0
-// @description  Shows an unobstructed "SJ Salman Jatt" download menu in YouTube's header bar (or above videos on other sites) to grab 4K/1080p/720p/480p/360p/240p/144p MP4, 320k/128k MP3, or listen in any language.
+// @version      1.6.0
+// @description  1-click IDM download menu for YouTube, TikTok, Instagram, Facebook, X/Twitter, Reddit & LinkedIn with 4K/1080p MP4, MP3 & autostart.
 // @author       Salman Jatt
 // @match        *://*/*
 // @grant        none

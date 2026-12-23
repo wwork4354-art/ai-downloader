@@ -1265,116 +1265,115 @@ async function tryServerPipedYouTube(
 ): Promise<{ result: ProbeResult | null; hasVideo: boolean }> {
   const videoId = extractYouTubeVideoId(urlStr);
   if (!videoId) return { result: null, hasVideo: false };
-  let audioOnlyBackup: ProbeResult | null = null;
 
-  for (const base of SERVER_PIPED_INSTANCES) {
-    const host = new URL(base).hostname;
-    try {
-      const { response } = await safeFetch(
-        `${base}/streams/${videoId}`,
-        { headers: { Accept: 'application/json' } },
-        2,
-        6500
-      );
-      if (!response.ok) {
-        attempts.push(`${host}: HTTP ${response.status}`);
-        continue;
+  const probes = await Promise.all(
+    SERVER_PIPED_INSTANCES.map(async (base): Promise<{ probe: ProbeResult | null; hasVideo: boolean; note: string }> => {
+      const host = new URL(base).hostname;
+      try {
+        const { response } = await safeFetch(
+          `${base}/streams/${videoId}`,
+          { headers: { Accept: 'application/json' } },
+          2,
+          3500
+        );
+        if (!response.ok) return { probe: null, hasVideo: false, note: `${host}: HTTP ${response.status}` };
+        const d = await serverSafeJson(response);
+        if (!d || d.error) return { probe: null, hasVideo: false, note: `${host}: unavailable` };
+
+        const videoStreams: any[] = Array.isArray(d.videoStreams) ? d.videoStreams : [];
+        const audioStreams: any[] = Array.isArray(d.audioStreams) ? d.audioStreams : [];
+        const muxed = videoStreams
+          .filter((v) => {
+            if (v?.videoOnly !== false) return false;
+            if (typeof v?.url !== 'string' || !/^https?:\/\//i.test(v.url)) return false;
+            if (isServerManifestUrl(v.url)) return false;
+            const mime = String(v.mimeType || v.format || '').toLowerCase();
+            if (mime.startsWith('audio/')) return false;
+            const itag = extractServerItag(v.url);
+            const isMp4 = mime.includes('mp4') || (itag !== null && SERVER_PROGRESSIVE_MP4_ITAGS.has(itag));
+            if (!isMp4) return false;
+            return itag === null || SERVER_PROGRESSIVE_MP4_ITAGS.has(itag);
+          })
+          .map((v) => {
+            const url = String(v.url);
+            const itag = extractServerItag(url);
+            const height =
+              (typeof v.height === 'number' && v.height > 0 ? v.height : 0) ||
+              parseServerHeight(v.quality) ||
+              serverHeightForItag(itag);
+            return {
+              url,
+              height,
+              itag,
+              qualityLabel: v.quality ? String(v.quality) : height > 0 ? `${height}p` : undefined,
+              fps: typeof v.fps === 'number' ? v.fps : undefined,
+              sizeBytes: typeof v.contentLength === 'number' && v.contentLength > 0 ? v.contentLength : null,
+            };
+          });
+        const audioSorted = audioStreams
+          .filter((a) => typeof a?.url === 'string' && /^https?:\/\//i.test(a.url) && !isServerManifestUrl(a.url))
+          .sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0))
+          .map((a) => ({
+            url: String(a.url),
+            container: String(a.format || 'm4a').toLowerCase().includes('webm') ? 'webm' : 'm4a',
+            bitrate: a.quality ? String(a.quality) : undefined,
+            sizeBytes: typeof a.contentLength === 'number' && a.contentLength > 0 ? a.contentLength : null,
+          }));
+        if (muxed.length === 0 && audioSorted.length === 0) {
+          return { probe: null, hasVideo: false, note: `${host}: no streams` };
+        }
+
+        const title = sanitizeFilename(d.title || 'YouTube Video');
+        const thumb = `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
+        const formats = buildServerYouTubeLadder(muxed, audioSorted, videoId);
+        const hasMuxedVideo = muxed.length > 0;
+        const bestSize =
+          [...muxed].sort((a, b) => b.height - a.height)[0]?.sizeBytes ??
+          audioSorted[0]?.sizeBytes ??
+          null;
+
+        const probe: ProbeResult = {
+          url: urlStr,
+          platform: 'youtube',
+          platformName: 'YouTube',
+          title,
+          author: d.uploader || 'YouTube',
+          durationSec: typeof d.duration === 'number' && d.duration > 0 ? d.duration : null,
+          thumbnailUrl: thumb,
+          category: hasMuxedVideo ? 'video' : 'audio',
+          isDirectMedia: true,
+          supportsRanges: true,
+          contentType: hasMuxedVideo ? 'video/mp4' : 'audio/mp4',
+          contentLength: bestSize,
+          suggestedFilename: `${title}.${hasMuxedVideo ? 'mp4' : 'mp3'}`,
+          formats,
+          engineUsed: 'piped',
+          serverUsed: host,
+          extractionTrace: [],
+          canDownloadDirectly: true,
+          note: hasMuxedVideo
+            ? `Combined YouTube MP4 & audio streams extracted via ${host}.`
+            : `Audio stream extracted via ${host} (no combined MP4 returned by backups).`,
+        };
+        return { probe, hasVideo: hasMuxedVideo, note: hasMuxedVideo ? `${host}: connected` : `${host}: audio-only` };
+      } catch {
+        return { probe: null, hasVideo: false, note: `${host}: unreachable` };
       }
-      const d = await serverSafeJson(response);
-      if (!d || d.error) {
-        attempts.push(`${host}: unavailable`);
-        continue;
-      }
-      const videoStreams: any[] = Array.isArray(d.videoStreams) ? d.videoStreams : [];
-      const audioStreams: any[] = Array.isArray(d.audioStreams) ? d.audioStreams : [];
-      const muxed = videoStreams
-        .filter((v) => {
-          if (v?.videoOnly !== false) return false;
-          if (typeof v?.url !== 'string' || !/^https?:\/\//i.test(v.url)) return false;
-          if (isServerManifestUrl(v.url)) return false;
-          const mime = String(v.mimeType || v.format || '').toLowerCase();
-          if (mime.startsWith('audio/')) return false;
-          const itag = extractServerItag(v.url);
-          const isMp4 = mime.includes('mp4') || (itag !== null && SERVER_PROGRESSIVE_MP4_ITAGS.has(itag));
-          if (!isMp4) return false;
-          return itag === null || SERVER_PROGRESSIVE_MP4_ITAGS.has(itag);
-        })
-        .map((v) => {
-          const url = String(v.url);
-          const itag = extractServerItag(url);
-          const height =
-            (typeof v.height === 'number' && v.height > 0 ? v.height : 0) ||
-            parseServerHeight(v.quality) ||
-            serverHeightForItag(itag);
-          return {
-            url,
-            height,
-            itag,
-            qualityLabel: v.quality ? String(v.quality) : height > 0 ? `${height}p` : undefined,
-            fps: typeof v.fps === 'number' ? v.fps : undefined,
-            sizeBytes: typeof v.contentLength === 'number' && v.contentLength > 0 ? v.contentLength : null,
-          };
-        });
-      const audioSorted = audioStreams
-        .filter((a) => typeof a?.url === 'string' && /^https?:\/\//i.test(a.url) && !isServerManifestUrl(a.url))
-        .sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0))
-        .map((a) => ({
-          url: String(a.url),
-          container: String(a.format || 'm4a').toLowerCase().includes('webm') ? 'webm' : 'm4a',
-          bitrate: a.quality ? String(a.quality) : undefined,
-          sizeBytes: typeof a.contentLength === 'number' && a.contentLength > 0 ? a.contentLength : null,
-        }));
-      if (muxed.length === 0 && audioSorted.length === 0) {
-        attempts.push(`${host}: no streams`);
-        continue;
-      }
+    })
+  );
 
-      const title = sanitizeFilename(d.title || 'YouTube Video');
-      const thumb = `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
-      const formats = buildServerYouTubeLadder(muxed, audioSorted, videoId);
-      const hasMuxedVideo = muxed.length > 0;
-      const bestSize =
-        muxed.sort((a, b) => b.height - a.height)[0]?.sizeBytes ??
-        audioSorted[0]?.sizeBytes ??
-        null;
-
-      const probe: ProbeResult = {
-        url: urlStr,
-        platform: 'youtube',
-        platformName: 'YouTube',
-        title,
-        author: d.uploader || 'YouTube',
-        durationSec: typeof d.duration === 'number' && d.duration > 0 ? d.duration : null,
-        thumbnailUrl: thumb,
-        category: hasMuxedVideo ? 'video' : 'audio',
-        isDirectMedia: true,
-        supportsRanges: true,
-        contentType: hasMuxedVideo ? 'video/mp4' : 'audio/mp4',
-        contentLength: bestSize,
-        suggestedFilename: `${title}.${hasMuxedVideo ? 'mp4' : 'mp3'}`,
-        formats,
-        engineUsed: 'piped',
-        serverUsed: host,
-        extractionTrace: [...attempts, hasMuxedVideo ? `${host}: connected` : `${host}: audio-only`],
-        canDownloadDirectly: true,
-        note: hasMuxedVideo
-          ? `Combined YouTube MP4 & audio streams extracted via ${host}.`
-          : `Audio stream extracted via ${host} (no combined MP4 returned by backups).`,
-      };
-
-      if (hasMuxedVideo) {
-        attempts.push(`${host}: connected`);
-        probe.extractionTrace = [...attempts];
-        return { result: probe, hasVideo: true };
-      }
-
-      attempts.push(`${host}: audio-only (checking backups)`);
-      if (!audioOnlyBackup) audioOnlyBackup = probe;
-    } catch {
-      attempts.push(`${host}: unreachable`);
-    }
+  for (const p of probes) attempts.push(p.note);
+  const videoHit = probes.find((p) => p.hasVideo && p.probe);
+  if (videoHit?.probe) {
+    videoHit.probe.extractionTrace = [...attempts];
+    return { result: videoHit.probe, hasVideo: true };
   }
-  return { result: audioOnlyBackup, hasVideo: false };
+  const audioHit = probes.find((p) => p.probe);
+  if (audioHit?.probe) {
+    audioHit.probe.extractionTrace = [...attempts];
+    return { result: audioHit.probe, hasVideo: false };
+  }
+  return { result: null, hasVideo: false };
 }
 
 async function tryServerInvidiousYouTube(
@@ -1383,129 +1382,128 @@ async function tryServerInvidiousYouTube(
 ): Promise<{ result: ProbeResult | null; hasVideo: boolean }> {
   const videoId = extractYouTubeVideoId(urlStr);
   if (!videoId) return { result: null, hasVideo: false };
-  let audioOnlyBackup: ProbeResult | null = null;
 
-  const hosts = await discoverServerInvidiousHosts();
-  for (const base of hosts) {
-    const host = new URL(base).hostname;
-    try {
-      const { response } = await safeFetch(
-        `${base}/api/v1/videos/${videoId}`,
-        { headers: { Accept: 'application/json' } },
-        2,
-        6000
-      );
-      if (!response.ok) {
-        attempts.push(`${host}: HTTP ${response.status}`);
-        continue;
+  const hosts = (await discoverServerInvidiousHosts()).slice(0, 4);
+  const probes = await Promise.all(
+    hosts.map(async (base): Promise<{ probe: ProbeResult | null; hasVideo: boolean; note: string }> => {
+      const host = new URL(base).hostname;
+      try {
+        const { response } = await safeFetch(
+          `${base}/api/v1/videos/${videoId}`,
+          { headers: { Accept: 'application/json' } },
+          2,
+          3500
+        );
+        if (!response.ok) return { probe: null, hasVideo: false, note: `${host}: HTTP ${response.status}` };
+        const d = await serverSafeJson(response);
+        if (!d || d.error) return { probe: null, hasVideo: false, note: `${host}: unavailable` };
+
+        const formatStreams: any[] = Array.isArray(d.formatStreams) ? d.formatStreams : [];
+        const adaptiveFormats: any[] = Array.isArray(d.adaptiveFormats) ? d.adaptiveFormats : [];
+        const muxed = formatStreams
+          .filter((v) => {
+            if (typeof v?.url !== 'string' || !/^https?:\/\//i.test(v.url)) return false;
+            if (isServerManifestUrl(v.url)) return false;
+            const typeStr = String(v?.container || v?.type || '').toLowerCase();
+            const itag = v?.itag ? String(v.itag) : extractServerItag(v.url);
+            const isProgressive = itag !== null && SERVER_PROGRESSIVE_MP4_ITAGS.has(itag);
+            if (!typeStr.includes('mp4') && !isProgressive) return false;
+            if (typeStr.startsWith('audio/')) return false;
+            if (typeStr.includes('codecs=') && !typeStr.includes('mp4a') && !isProgressive) return false;
+            return true;
+          })
+          .map((v) => {
+            const url = String(v.url);
+            const itag = v?.itag ? String(v.itag) : extractServerItag(url);
+            const height =
+              parseServerHeight(v.qualityLabel || v.quality) || serverHeightForItag(itag);
+            return {
+              url,
+              height,
+              itag,
+              qualityLabel:
+                v.qualityLabel || v.quality
+                  ? String(v.qualityLabel || v.quality)
+                  : height > 0
+                  ? `${height}p`
+                  : undefined,
+              fps: typeof v.fps === 'number' ? v.fps : undefined,
+              sizeBytes: v.clen && /^\d+$/.test(String(v.clen)) ? Number(v.clen) : null,
+            };
+          });
+        const audioStreams = adaptiveFormats
+          .filter(
+            (a) =>
+              typeof a?.url === 'string' &&
+              /^https?:\/\//i.test(a.url) &&
+              !isServerManifestUrl(a.url) &&
+              String(a?.type || '').startsWith('audio/')
+          )
+          .sort((a, b) => Number(b.bitrate || 0) - Number(a.bitrate || 0))
+          .map((a) => {
+            const isWebm = String(a.container || a.type || '').toLowerCase().includes('webm');
+            return {
+              url: String(a.url),
+              container: isWebm ? 'webm' : 'm4a',
+              bitrate: a.bitrate ? `${Math.round(Number(a.bitrate) / 1000)}k` : undefined,
+              sizeBytes: a.clen && /^\d+$/.test(String(a.clen)) ? Number(a.clen) : null,
+            };
+          });
+        if (muxed.length === 0 && audioStreams.length === 0) {
+          return { probe: null, hasVideo: false, note: `${host}: no streams` };
+        }
+
+        const title = sanitizeFilename(d.title || 'YouTube Video');
+        const thumb = `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
+        const formats = buildServerYouTubeLadder(muxed, audioStreams, videoId);
+        const hasMuxedVideo = muxed.length > 0;
+        const bestSize =
+          [...muxed].sort((a, b) => b.height - a.height)[0]?.sizeBytes ??
+          audioStreams[0]?.sizeBytes ??
+          null;
+
+        const probe: ProbeResult = {
+          url: urlStr,
+          platform: 'youtube',
+          platformName: 'YouTube',
+          title,
+          author: d.author || 'YouTube',
+          durationSec: typeof d.lengthSeconds === 'number' && d.lengthSeconds > 0 ? d.lengthSeconds : null,
+          thumbnailUrl: thumb,
+          category: hasMuxedVideo ? 'video' : 'audio',
+          isDirectMedia: true,
+          supportsRanges: true,
+          contentType: hasMuxedVideo ? 'video/mp4' : 'audio/mp4',
+          contentLength: bestSize,
+          suggestedFilename: `${title}.${hasMuxedVideo ? 'mp4' : 'mp3'}`,
+          formats,
+          engineUsed: 'invidious',
+          serverUsed: host,
+          extractionTrace: [],
+          canDownloadDirectly: true,
+          note: hasMuxedVideo
+            ? `Combined YouTube MP4 & audio streams extracted via Invidious (${host}).`
+            : `Audio stream extracted via Invidious (${host}) (no combined MP4 returned by backups).`,
+        };
+        return { probe, hasVideo: hasMuxedVideo, note: hasMuxedVideo ? `${host}: connected` : `${host}: audio-only` };
+      } catch {
+        return { probe: null, hasVideo: false, note: `${host}: unreachable` };
       }
-      const d = await serverSafeJson(response);
-      if (!d || d.error) {
-        attempts.push(`${host}: unavailable`);
-        continue;
-      }
-      const formatStreams: any[] = Array.isArray(d.formatStreams) ? d.formatStreams : [];
-      const adaptiveFormats: any[] = Array.isArray(d.adaptiveFormats) ? d.adaptiveFormats : [];
-      const muxed = formatStreams
-        .filter((v) => {
-          if (typeof v?.url !== 'string' || !/^https?:\/\//i.test(v.url)) return false;
-          if (isServerManifestUrl(v.url)) return false;
-          const typeStr = String(v?.container || v?.type || '').toLowerCase();
-          const itag = v?.itag ? String(v.itag) : extractServerItag(v.url);
-          const isProgressive = itag !== null && SERVER_PROGRESSIVE_MP4_ITAGS.has(itag);
-          if (!typeStr.includes('mp4') && !isProgressive) return false;
-          if (typeStr.startsWith('audio/')) return false;
-          if (typeStr.includes('codecs=') && !typeStr.includes('mp4a') && !isProgressive) return false;
-          return true;
-        })
-        .map((v) => {
-          const url = String(v.url);
-          const itag = v?.itag ? String(v.itag) : extractServerItag(url);
-          const height =
-            parseServerHeight(v.qualityLabel || v.quality) || serverHeightForItag(itag);
-          return {
-            url,
-            height,
-            itag,
-            qualityLabel:
-              v.qualityLabel || v.quality
-                ? String(v.qualityLabel || v.quality)
-                : height > 0
-                ? `${height}p`
-                : undefined,
-            fps: typeof v.fps === 'number' ? v.fps : undefined,
-            sizeBytes: v.clen && /^\d+$/.test(String(v.clen)) ? Number(v.clen) : null,
-          };
-        });
-      const audioStreams = adaptiveFormats
-        .filter(
-          (a) =>
-            typeof a?.url === 'string' &&
-            /^https?:\/\//i.test(a.url) &&
-            !isServerManifestUrl(a.url) &&
-            String(a?.type || '').startsWith('audio/')
-        )
-        .sort((a, b) => Number(b.bitrate || 0) - Number(a.bitrate || 0))
-        .map((a) => {
-          const isWebm = String(a.container || a.type || '').toLowerCase().includes('webm');
-          return {
-            url: String(a.url),
-            container: isWebm ? 'webm' : 'm4a',
-            bitrate: a.bitrate ? `${Math.round(Number(a.bitrate) / 1000)}k` : undefined,
-            sizeBytes: a.clen && /^\d+$/.test(String(a.clen)) ? Number(a.clen) : null,
-          };
-        });
-      if (muxed.length === 0 && audioStreams.length === 0) {
-        attempts.push(`${host}: no streams`);
-        continue;
-      }
+    })
+  );
 
-      const title = sanitizeFilename(d.title || 'YouTube Video');
-      const thumb = `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
-      const formats = buildServerYouTubeLadder(muxed, audioStreams, videoId);
-      const hasMuxedVideo = muxed.length > 0;
-      const bestSize =
-        muxed.sort((a, b) => b.height - a.height)[0]?.sizeBytes ??
-        audioStreams[0]?.sizeBytes ??
-        null;
-
-      const probe: ProbeResult = {
-        url: urlStr,
-        platform: 'youtube',
-        platformName: 'YouTube',
-        title,
-        author: d.author || 'YouTube',
-        durationSec: typeof d.lengthSeconds === 'number' && d.lengthSeconds > 0 ? d.lengthSeconds : null,
-        thumbnailUrl: thumb,
-        category: hasMuxedVideo ? 'video' : 'audio',
-        isDirectMedia: true,
-        supportsRanges: true,
-        contentType: hasMuxedVideo ? 'video/mp4' : 'audio/mp4',
-        contentLength: bestSize,
-        suggestedFilename: `${title}.${hasMuxedVideo ? 'mp4' : 'mp3'}`,
-        formats,
-        engineUsed: 'invidious',
-        serverUsed: host,
-        extractionTrace: [...attempts, hasMuxedVideo ? `${host}: connected` : `${host}: audio-only`],
-        canDownloadDirectly: true,
-        note: hasMuxedVideo
-          ? `Combined YouTube MP4 & audio streams extracted via Invidious (${host}).`
-          : `Audio stream extracted via Invidious (${host}) (no combined MP4 returned by backups).`,
-      };
-
-      if (hasMuxedVideo) {
-        attempts.push(`${host}: connected`);
-        probe.extractionTrace = [...attempts];
-        return { result: probe, hasVideo: true };
-      }
-
-      attempts.push(`${host}: audio-only (checking backups)`);
-      if (!audioOnlyBackup) audioOnlyBackup = probe;
-    } catch {
-      attempts.push(`${host}: unreachable`);
-    }
+  for (const p of probes) attempts.push(p.note);
+  const videoHit = probes.find((p) => p.hasVideo && p.probe);
+  if (videoHit?.probe) {
+    videoHit.probe.extractionTrace = [...attempts];
+    return { result: videoHit.probe, hasVideo: true };
   }
-  return { result: audioOnlyBackup, hasVideo: false };
+  const audioHit = probes.find((p) => p.probe);
+  if (audioHit?.probe) {
+    audioHit.probe.extractionTrace = [...attempts];
+    return { result: audioHit.probe, hasVideo: false };
+  }
+  return { result: null, hasVideo: false };
 }
 
 function buildServerCobaltProbe(
@@ -1642,13 +1640,13 @@ async function tryServerCobalt(
           },
           body: JSON.stringify({
             url: urlStr,
-            videoQuality: '1080',
+            videoQuality: 'max',
             audioFormat: 'mp3',
             filenameStyle: 'pretty',
           }),
         },
         2,
-        6500
+        4000
       );
       const d = await serverSafeJson(response);
       if (d) {
@@ -1821,15 +1819,21 @@ export async function probeMediaUrl(rawUrl: string, customCobaltUrl?: string): P
   }
   let serverYtAudioBackup: ProbeResult | null = null;
   if (platform.id === 'youtube') {
-    const pipedResult = await tryServerPipedYouTube(urlStr, attempts);
+    // 1. Try user's custom Cobalt URL (or env COBALT_API_URL) first for instant 1080p/4K
+    if (customCobaltUrl?.trim() || process.env.COBALT_API_URL?.trim()) {
+      const customCobaltResult = await tryServerCobalt(urlStr, platform, customCobaltUrl, attempts);
+      if (customCobaltResult) return customCobaltResult;
+    }
+    // 2. Run Piped and Invidious pools in parallel for much faster probing
+    const [pipedResult, invResult] = await Promise.all([
+      tryServerPipedYouTube(urlStr, attempts),
+      tryServerInvidiousYouTube(urlStr, attempts),
+    ]);
     if (pipedResult.hasVideo && pipedResult.result) return pipedResult.result;
-    if (pipedResult.result) serverYtAudioBackup = pipedResult.result;
-
-    const invResult = await tryServerInvidiousYouTube(urlStr, attempts);
     if (invResult.hasVideo && invResult.result) return invResult.result;
-    if (invResult.result && !serverYtAudioBackup) serverYtAudioBackup = invResult.result;
+    serverYtAudioBackup = pipedResult.result || invResult.result;
   }
-  if (platform.id !== 'direct') {
+  if (platform.id !== 'direct' && !(platform.id === 'youtube' && (customCobaltUrl?.trim() || process.env.COBALT_API_URL?.trim()))) {
     const cobaltResult = await tryServerCobalt(urlStr, platform, customCobaltUrl, attempts);
     if (cobaltResult) return cobaltResult;
   }

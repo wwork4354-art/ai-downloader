@@ -40,7 +40,6 @@ import { ProfileView } from './components/ProfileView';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
 import { isBackendUnavailable, safeReadJson } from './lib/http';
 import { extractMediaClient } from './lib/clientExtractor';
-import { isYouTubeUrl, openYouTubeMirror } from './lib/youtubeMirror';
 import {
   cancelTurboDownload,
   getTurboBlobUrl,
@@ -134,6 +133,7 @@ export default function App() {
   const grabberRef = useRef<HTMLInputElement | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const autoProbedRef = useRef(false);
+  const autostartRef = useRef<{ category: MediaCategory | null; quality: string | null } | null>(null);
   const initializedServerJobsRef = useRef(false);
   const autoSavedJobIdsRef = useRef<Set<string>>(new Set());
 
@@ -178,10 +178,6 @@ export default function App() {
         setBackendAvailable(false);
       });
   }, []);
-
-  const triggerYouTubeMirror = (url: string, mirror: 'ssyoutube' | 'cobalt' = 'ssyoutube') => {
-    openYouTubeMirror(url, (msg) => showToast(msg), mirror);
-  };
 
   // Live SSE updates for download queue (skipped when running on static hosting)
   useEffect(() => {
@@ -255,11 +251,7 @@ export default function App() {
       });
       showToast(`Saved to Downloads: ${job.filename}`);
     } catch (err: any) {
-      if (isYouTubeUrl(job.url, job.platform) && job.category !== 'image' && job.category !== 'file') {
-        triggerYouTubeMirror(job.url);
-      } else {
-        showToast(err?.message || 'Could not save file to device.', 'error');
-      }
+      showToast(err?.message || 'Could not save file to device.', 'error');
     } finally {
       setSavingJobId(null);
     }
@@ -321,7 +313,8 @@ export default function App() {
     setProbing(true);
     setActiveView('downloads');
     try {
-      // Try backend /api/probe next if available
+      let resolvedProbe: ProbeResult | null = null;
+      // Try backend /api/probe first if available
       if (backendAvailable) {
         try {
           const res = await fetch('/api/probe', {
@@ -337,10 +330,8 @@ export default function App() {
             if (!res.ok) {
               throw new Error(parsed.data.error || 'Could not inspect this URL.');
             }
-            setProbeResult(parsed.data);
-            return;
-          }
-          if (isBackendUnavailable(parsed)) {
+            resolvedProbe = parsed.data;
+          } else if (isBackendUnavailable(parsed)) {
             setBackendAvailable(false);
           }
         } catch (err: any) {
@@ -355,9 +346,55 @@ export default function App() {
       }
 
       // Automatic client-side extraction fallback (works on Cloudflare Workers & static hosts)
-      const clientResult = await extractMediaClient(target, settings.customCobaltUrl);
-      setProbeResult(clientResult);
+      if (!resolvedProbe) {
+        resolvedProbe = await extractMediaClient(target, settings.customCobaltUrl);
+      }
+      setProbeResult(resolvedProbe);
+
+      // True 1-click IDM autostart when launched from the SJ Salman Jatt extension/userscript
+      const autoReq = autostartRef.current;
+      autostartRef.current = null;
+      if (autoReq && resolvedProbe) {
+        const wantedCat = autoReq.category || resolvedProbe.category;
+        const wantedQuality = autoReq.quality;
+        const pool = resolvedProbe.formats.filter((f) => Boolean(f.sourceUrl));
+        const pick =
+          (wantedQuality ? pool.find((f) => f.id === wantedQuality && f.directMatch) : undefined) ||
+          (wantedQuality ? pool.find((f) => f.id === wantedQuality) : undefined) ||
+          pool.find((f) => f.category === wantedCat && f.directMatch) ||
+          pool.find((f) => f.category === wantedCat) ||
+          pool.find((f) => f.directMatch);
+        const directUrl = pick?.sourceUrl || (resolvedProbe.isDirectMedia ? resolvedProbe.url : null);
+        if (directUrl && pick) {
+          await handleStartDownload({
+            url: resolvedProbe.url,
+            resolvedUrl: directUrl,
+            audioUrl: pick.audioUrl || null,
+            title: resolvedProbe.title,
+            filename: `${resolvedProbe.title.replace(/\.[a-z0-9]{2,5}$/i, '')}.${pick.container}`,
+            platform: resolvedProbe.platform,
+            category: pick.category,
+            formatId: pick.id,
+            formatLabel: pick.shortLabel,
+            container: pick.container,
+            thumbnailUrl: resolvedProbe.thumbnailUrl,
+            sizeBytes: pick.sizeBytes ?? resolvedProbe.contentLength,
+            connections: settings.maxConnections,
+            ytdlpFormat: pick.ytdlpFormat,
+            directMatch: Boolean(pick.directMatch),
+            startImmediately: true,
+          });
+        } else {
+          showToast(
+            resolvedProbe.platform === 'youtube'
+              ? 'No direct YouTube stream returned. Add a Cobalt API URL in Settings — no external site opened.'
+              : `Loaded ${resolvedProbe.platformName} details. Select an available format or open Settings.`,
+            'info'
+          );
+        }
+      }
     } catch (err: any) {
+      autostartRef.current = null;
       setProbeError(err?.message || 'Unable to inspect this URL.');
       setProbeResult(null);
     } finally {
@@ -379,6 +416,7 @@ export default function App() {
     const paramMode = params.get('mode');
     const paramQuality = params.get('quality');
     const paramLang = params.get('lang');
+    const paramAutostart = params.get('autostart') === '1';
     const extractedFromText = paramText.match(/https?:\/\/[^\s]+/i)?.[0] || '';
     const incoming = (paramUrl || extractedFromText).trim();
     if (!incoming || !/^https?:\/\//i.test(incoming)) return;
@@ -395,11 +433,18 @@ export default function App() {
       return;
     }
 
-    if (paramMode === 'video' || paramMode === 'audio' || paramMode === 'image' || paramMode === 'file') {
-      setPreferredCategory(paramMode);
+    const validMode: MediaCategory | null =
+      paramMode === 'video' || paramMode === 'audio' || paramMode === 'image' || paramMode === 'file'
+        ? paramMode
+        : null;
+    if (validMode) {
+      setPreferredCategory(validMode);
     }
     if (paramQuality) {
       setPreferredQuality(paramQuality);
+    }
+    if (paramAutostart) {
+      autostartRef.current = { category: validMode, quality: paramQuality || null };
     }
     setUrlInput(incoming);
     setActiveView('downloads');
@@ -428,6 +473,7 @@ export default function App() {
   const handleStartDownload = async (payload: {
     url: string;
     resolvedUrl: string | null;
+    audioUrl?: string | null;
     title: string;
     filename: string;
     platform: ProbeResult['platform'];
@@ -442,23 +488,6 @@ export default function App() {
     directMatch?: boolean;
     startImmediately: boolean;
   }) => {
-    const isYouTubeMedia =
-      isYouTubeUrl(payload.url, payload.platform) &&
-      (payload.category === 'video' || payload.category === 'audio');
-    const isHighResUnmatchedYouTube =
-      isYouTubeMedia &&
-      !capabilities?.ytdlpAvailable &&
-      !payload.directMatch &&
-      (payload.formatId === '2160p' || payload.formatId === '1080p');
-
-    // Automatically open Fast HD Download Mirror for YouTube 1080p/4K or missing direct stream URLs
-    if (isYouTubeMedia && (!payload.resolvedUrl || isHighResUnmatchedYouTube)) {
-      triggerYouTubeMirror(payload.url);
-      setProbeResult(null);
-      setUrlInput('');
-      return;
-    }
-
     const createLocalJob = () => {
       const now = Date.now();
       const id = `local-${now}-${Math.random().toString(36).slice(2, 8)}`;
@@ -467,6 +496,7 @@ export default function App() {
         id,
         url: payload.url,
         resolvedUrl: payload.resolvedUrl,
+        audioUrl: payload.audioUrl || null,
         filename: payload.filename,
         title: payload.title,
         platform: payload.platform,
@@ -518,12 +548,7 @@ export default function App() {
               showToast(updated.errorMessage, 'error');
             }
           },
-          backendAvailable,
-          (mirrorJob) => {
-            autoSavedJobIdsRef.current.add(mirrorJob.id);
-            setLocalJobs((prev) => prev.map((j) => (j.id === mirrorJob.id ? mirrorJob : j)));
-            triggerYouTubeMirror(mirrorJob.url);
-          }
+          backendAvailable
         );
         showToast(`Starting Turbo download: ${payload.filename}`);
       } else if (hasUrl) {
@@ -551,12 +576,6 @@ export default function App() {
         return;
       }
       if (!parsed.isJson || !res.ok || !parsed.data?.job) {
-        if (isYouTubeMedia) {
-          triggerYouTubeMirror(payload.url);
-          setProbeResult(null);
-          setUrlInput('');
-          return;
-        }
         throw new Error(parsed.data?.error || 'Could not start download.');
       }
       setProbeResult(null);
@@ -567,13 +586,7 @@ export default function App() {
           : `Added ${parsed.data.job.filename} to queue`
       );
     } catch (err: any) {
-      if (isYouTubeMedia) {
-        triggerYouTubeMirror(payload.url);
-        setProbeResult(null);
-        setUrlInput('');
-      } else {
-        showToast(err?.message || 'Failed to add download.', 'error');
-      }
+      showToast(err?.message || 'Failed to add download.', 'error');
     }
   };
 
@@ -623,11 +636,6 @@ export default function App() {
           probed.formats.find((f) => f.category === options.category && f.sourceUrl) ||
           probed.formats.find((f) => f.sourceUrl);
         const resolvedUrl = matchFmt?.sourceUrl || (probed.isDirectMedia ? probed.url : null);
-        if (!resolvedUrl && isYouTubeUrl(u, probed.platform) && options.category !== 'image') {
-          triggerYouTubeMirror(u);
-          added++;
-          continue;
-        }
         const now = Date.now();
         const localJob: DownloadJob = {
           id: `local-${now}-${Math.random().toString(36).slice(2, 8)}`,
@@ -674,12 +682,7 @@ export default function App() {
                 showToast(`Saved to Downloads: ${updated.filename}`);
               }
             },
-            backendAvailable,
-            (mirrorJob) => {
-              autoSavedJobIdsRef.current.add(mirrorJob.id);
-              setLocalJobs((prev) => prev.map((j) => (j.id === mirrorJob.id ? mirrorJob : j)));
-              triggerYouTubeMirror(mirrorJob.url);
-            }
+            backendAvailable
           );
         }
       } catch {
@@ -720,12 +723,7 @@ export default function App() {
               (updated) => {
                 setLocalJobs((prev) => prev.map((j) => (j.id === updated.id ? updated : j)));
               },
-              backendAvailable,
-              (mirrorJob) => {
-                autoSavedJobIdsRef.current.add(mirrorJob.id);
-                setLocalJobs((prev) => prev.map((j) => (j.id === mirrorJob.id ? mirrorJob : j)));
-                triggerYouTubeMirror(mirrorJob.url);
-              }
+              backendAvailable
             );
           }
         }
@@ -1054,7 +1052,7 @@ export default function App() {
                     setDubJob(null);
                     setActiveView('dub');
                   }}
-                  onOpenMirror={(targetUrl, mirror) => triggerYouTubeMirror(targetUrl, mirror)}
+                  onOpenSettings={() => setActiveView('settings')}
                   onStartDownload={handleStartDownload}
                 />
               )}

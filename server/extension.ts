@@ -141,19 +141,78 @@ function buildContentScript(appOrigin: string): string {
     (document.head || document.documentElement).appendChild(style);
   }
 
+  function findClosestLink(el, re) {
+    let cur = el;
+    let depth = 0;
+    while (cur && cur !== document.body && depth < 14) {
+      if (cur.querySelectorAll) {
+        const links = cur.querySelectorAll('a[href]');
+        for (const a of links) {
+          const href = a.getAttribute('href') || '';
+          if (re.test(href)) {
+            try {
+              return new URL(href, location.href).toString();
+            } catch {}
+          }
+        }
+      }
+      cur = cur.parentElement;
+      depth++;
+    }
+    return null;
+  }
+
   function resolveTargetUrl(video) {
-    const src = video.currentSrc || video.getAttribute('src') || '';
-    if (/^https?:\\/\\//i.test(src) && !src.startsWith('blob:') && !/youtube\\.com|youtu\\.be/i.test(location.hostname)) {
+    const host = location.hostname.toLowerCase();
+    if (/youtube\\.com|youtu\\.be/i.test(host)) {
+      return location.href;
+    }
+    if (/tiktok\\.com/i.test(host)) {
+      const hit = video && findClosestLink(video, /\\/@[^/]+\\/video\\/\\d+/i);
+      if (hit) return hit;
+      if (/\\/video\\/\\d+/i.test(location.pathname)) return location.href;
+    }
+    if (/instagram\\.com/i.test(host)) {
+      const hit = video && findClosestLink(video, /\\/(reel|reels|p|tv)\\/[A-Za-z0-9_-]+/i);
+      if (hit) return hit;
+      if (/\\/(reel|reels|p|tv)\\//i.test(location.pathname)) return location.href;
+    }
+    if (/facebook\\.com|fb\\.watch/i.test(host)) {
+      const hit = video && findClosestLink(video, /\\/(reel|videos|watch)\\/|story_fbid=/i);
+      if (hit) return hit;
+    }
+    if (/(twitter|x)\\.com/i.test(host)) {
+      const article = video && video.closest ? video.closest('article') : null;
+      const hit = article && findClosestLink(article, /\\/status\\/\\d+/i);
+      if (hit) return hit;
+      if (/\\/status\\/\\d+/i.test(location.pathname)) return location.href;
+    }
+    if (/reddit\\.com/i.test(host)) {
+      const post = video && video.closest ? video.closest('shreddit-post, article') : null;
+      const attrLink = post && post.getAttribute && post.getAttribute('permalink');
+      if (attrLink) {
+        try { return new URL(attrLink, location.href).toString(); } catch {}
+      }
+      const hit = post && findClosestLink(post, /\\/comments\\/[A-Za-z0-9]+/i);
+      if (hit) return hit;
+    }
+    if (/linkedin\\.com/i.test(host)) {
+      const hit = video && findClosestLink(video, /\\/(posts|feed\\/update)\\//i);
+      if (hit) return hit;
+    }
+    const src = (video && (video.currentSrc || video.getAttribute('src'))) || '';
+    if (/^https?:\\/\\//i.test(src) && !src.startsWith('blob:')) {
       return src;
     }
     return location.href;
   }
 
-  function openInAiDownloader(url, mode, quality, lang) {
+  function openInAiDownloader(url, mode, quality, lang, autostart) {
     let target = APP_ORIGIN + '/?url=' + encodeURIComponent(url) + '&auto=1';
     if (mode) target += '&mode=' + encodeURIComponent(mode);
     if (quality) target += '&quality=' + encodeURIComponent(quality);
     if (lang) target += '&lang=' + encodeURIComponent(lang);
+    if (autostart !== false && mode !== 'dub') target += '&autostart=1';
     window.open(target, '_blank', 'noopener,noreferrer');
   }
 
@@ -372,10 +431,10 @@ function buildContentScript(appOrigin: string): string {
 export function buildUserscript(appOrigin: string): string {
   const safeOrigin = normalizeAppOrigin(appOrigin);
   return `// ==UserScript==
-// @name         Salman Jatt — IDM YouTube & Media Grabber
+// @name         Salman Jatt — IDM 1-Click Media Grabber
 // @namespace    ${safeOrigin}
-// @version      1.5.0
-// @description  Shows an unobstructed "SJ Salman Jatt" menu in YouTube's header bar (or above videos on other sites) to grab Songs (MP3) and Movies (4K/1080p/720p).
+// @version      1.6.0
+// @description  1-click IDM download menu for YouTube, TikTok, Instagram, Facebook, X/Twitter, Reddit & LinkedIn with 4K/1080p MP4, MP3 & autostart.
 // @author       Salman Jatt
 // @match        *://*/*
 // @grant        none
@@ -391,10 +450,10 @@ function buildExtensionEntries(safeOrigin: string): ZipEntry[] {
   const manifest = JSON.stringify(
     {
       manifest_version: 3,
-      name: 'Salman Jatt — IDM YouTube Grabber',
-      version: '1.5.0',
+      name: 'Salman Jatt — IDM 1-Click Media Grabber',
+      version: '1.6.0',
       description:
-        'Shows an unobstructed SJ Salman Jatt button in YouTube\'s header bar (or above videos on other sites) to download Songs (MP3) and Movies (4K/1080p/720p).',
+        '1-click IDM downloader for YouTube, TikTok, Instagram, Facebook, X/Twitter, Reddit & LinkedIn. Unobstructed header bar + auto-start 4K/1080p MP4 & MP3.',
       permissions: ['contextMenus', 'activeTab', 'scripting'],
       background: {
         service_worker: 'background.js',
@@ -522,6 +581,7 @@ function send(mode, quality, lang) {
     '&auto=1';
   if (quality) target += '&quality=' + encodeURIComponent(quality);
   if (lang) target += '&lang=' + encodeURIComponent(lang);
+  if (mode !== 'dub') target += '&autostart=1';
   chrome.tabs.create({ url: target });
 }
 

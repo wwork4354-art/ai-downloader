@@ -50,6 +50,7 @@ export interface FormatOption {
   bitrate?: string;
   sizeBytes?: number | null;
   sourceUrl?: string;
+  audioUrl?: string;
   ytdlpFormat?: string;
   directMatch?: boolean;
   needsTool?: boolean;
@@ -108,6 +109,7 @@ export interface DownloadJob {
   id: string;
   url: string;
   resolvedUrl: string | null;
+  audioUrl?: string | null;
   filename: string;
   title: string;
   platform: PlatformId;

@@ -142,7 +142,7 @@ export async function validateMediaBlob(
   }
 
   if (isMedia && blob.size <= MIN_VALID_MEDIA_BYTES) {
-    return 'Downloaded media is too small and cannot be played cleanly. Try another quality or Fast HD Mirror.';
+    return 'Downloaded media is too small and cannot be played cleanly. Try another quality or configure a Cobalt API URL in Settings.';
   }
 
   // Sniff leading 64 bytes to catch disguised HTML/XML/JSON error pages and corrupt MP4 headers
@@ -167,7 +167,7 @@ export async function validateMediaBlob(
     if (BMFF_EXT_RE.test(filename) && bytes.length >= 8) {
       const box = String.fromCharCode(bytes[4], bytes[5], bytes[6], bytes[7]);
       if (!VALID_BMFF_BOXES.has(box)) {
-        return 'Downloaded file is not a valid MP4/M4A video container. Try another quality or Fast HD Mirror.';
+        return 'Downloaded file is not a valid MP4/M4A video container. Try another quality or configure a Cobalt API URL in Settings.';
       }
     }
   } catch {
@@ -206,7 +206,7 @@ async function fetchAsBlobAndDownload(
     await res.body?.cancel().catch(() => {});
     return {
       status: 'invalid',
-      error: 'Downloaded media is too small and cannot be played cleanly. Try another quality or Fast HD Mirror.',
+      error: 'Downloaded media is too small and cannot be played cleanly. Try another quality or configure a Cobalt API URL in Settings.',
     };
   }
 
@@ -268,7 +268,7 @@ export async function fetchDirectStreamAndSave(
     throw new Error(lastInvalidError);
   }
   throw new Error(
-    'Direct stream link could not be reached. Please try the Fast HD Mirror or another quality.'
+    'Direct stream link could not be reached. Try another quality or configure a Cobalt API URL in Settings.'
   );
 }
 
@@ -346,6 +346,6 @@ export async function saveJobToDevice(
   }
 
   throw new Error(
-    'Direct stream link expired or unavailable in browser. Try the Fast HD Mirror or another quality.'
+    'Direct stream link expired or unavailable in browser. Try another quality or configure a Cobalt API URL in Settings.'
   );
 }
