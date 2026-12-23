@@ -216,8 +216,8 @@ export async function probeViaPcEngine(
       `127.0.0.1:8765 (yt-dlp${data.ytdlpVersion ? ` ${data.ytdlpVersion}` : ''}): connected`,
     ],
     note: data.ffmpegAvailable
-      ? 'Full PC engine active with ffmpeg (4K MP4 merging & MP3 conversion ready).'
-      : 'PC engine active. Install ffmpeg on PC to merge 1080p/4K streams and convert MP3.',
+      ? 'Full PC engine active with ffmpeg (4K/1080p MP4 merging & MP3 conversion ready).'
+      : 'PC engine active in single-file progressive MP4 mode (best[ext=mp4]/best). Re-run start-salman-jatt-pc.bat to enable bundled imageio-ffmpeg for 1080p/4K merging.',
     canDownloadDirectly: true,
   };
 }
@@ -231,9 +231,7 @@ web app can extract and stream up to 4K MP4 / 320kbps MP3 locally from
 YouTube, Facebook, Instagram, TikTok, Reddit, X, Snapchat, LinkedIn, and more.
 
 Requirements:
-  pip install -U yt-dlp flask flask-cors
-Optional (recommended for 1080p/4K merging & MP3 conversion):
-  Install ffmpeg and make sure it is available on your PATH.
+  pip install -U yt-dlp flask flask-cors imageio-ffmpeg
 """
 
 from __future__ import annotations
@@ -248,16 +246,41 @@ from flask import Flask, Response, jsonify, request, send_file
 from flask_cors import CORS
 import yt_dlp
 
+try:
+    import imageio_ffmpeg  # type: ignore
+except ImportError:
+    imageio_ffmpeg = None
+
 HOST = "127.0.0.1"
 PORT = 8765
-ENGINE_VERSION = "1.1.0"
+ENGINE_VERSION = "1.2.1"
 
 app = Flask(__name__)
 CORS(app, resources={r"/*": {"origins": "*"}}, supports_credentials=False)
 
 
+def resolve_ffmpeg() -> tuple[str | None, str]:
+    """Return (ffmpeg_exe_path, source_label) using imageio-ffmpeg or system PATH."""
+    if imageio_ffmpeg is not None:
+        try:
+            exe = imageio_ffmpeg.get_ffmpeg_exe()
+            if exe and os.path.isfile(exe):
+                return exe, "imageio-ffmpeg"
+        except Exception:
+            pass
+    sys_ffmpeg = shutil.which("ffmpeg")
+    if sys_ffmpeg:
+        return sys_ffmpeg, "system"
+    return None, "none"
+
+
+def get_ffmpeg_exe() -> str | None:
+    exe, _ = resolve_ffmpeg()
+    return exe
+
+
 def is_ffmpeg_available() -> bool:
-    return shutil.which("ffmpeg") is not None
+    return get_ffmpeg_exe() is not None
 
 
 FFMPEG_AVAILABLE = is_ffmpeg_available()
@@ -354,28 +377,26 @@ def pick_video_format_selector(quality: str, ffmpeg_ok: bool) -> str:
     if ffmpeg_ok:
         return (
             f"bestvideo[height<={h}][ext=mp4]+bestaudio[ext=m4a]/"
+            f"bestvideo[height<={h}]+bestaudio[ext=m4a]/"
             f"bestvideo[height<={h}]+bestaudio/"
-            f"best[height<={h}][ext=mp4][acodec!=none][vcodec!=none]/"
+            f"best[height<={h}][ext=mp4]/"
             f"best[ext=mp4]/best"
         )
-    # Without ffmpeg: strictly select best single-file progressive MP4 (video + audio together)
-    return (
-        f"best[height<={h}][ext=mp4][acodec!=none][vcodec!=none]/"
-        f"best[ext=mp4][acodec!=none][vcodec!=none]/"
-        f"best[ext=mp4]/best"
-    )
+    # Without ffmpeg: always use the highest available single-file progressive MP4 (never separate video+audio)
+    return "best[ext=mp4]/best"
 
 
 @app.route("/health", methods=["GET"])
 def health():
-    ffmpeg_ok = is_ffmpeg_available()
+    ffmpeg_exe, ffmpeg_source = resolve_ffmpeg()
     return jsonify({
         "ok": True,
         "status": "ok",
         "engine": "salman-jatt-pc",
         "version": ENGINE_VERSION,
         "ytdlpVersion": get_ytdlp_version(),
-        "ffmpegAvailable": ffmpeg_ok,
+        "ffmpegAvailable": bool(ffmpeg_exe),
+        "ffmpegSource": ffmpeg_source,
         "host": f"http://{HOST}:{PORT}",
     })
 
@@ -391,7 +412,8 @@ def probe():
     if not is_valid_http_url(target_url):
         return jsonify({"ok": False, "error": "Please provide a valid http/https URL."}), 400
 
-    ydl_opts = {
+    ffmpeg_exe, ffmpeg_source = resolve_ffmpeg()
+    ydl_opts: dict = {
         "quiet": True,
         "no_warnings": True,
         "skip_download": True,
@@ -399,6 +421,8 @@ def probe():
         "extract_flat": False,
         "socket_timeout": 20,
     }
+    if ffmpeg_exe:
+        ydl_opts["ffmpeg_location"] = ffmpeg_exe
 
     try:
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
@@ -446,7 +470,7 @@ def probe():
             "sourceUrl": f"http://{HOST}:{PORT}/stream?url={encoded_url}&quality={preset_id}&title={encoded_title}",
         })
 
-    ffmpeg_ok = is_ffmpeg_available()
+    ffmpeg_ok = bool(ffmpeg_exe)
     audio_ext = "mp3" if ffmpeg_ok else "m4a"
     formats_out.append({
         "id": "audio_320",
@@ -493,6 +517,7 @@ def probe():
         "formats": formats_out,
         "ytdlpVersion": get_ytdlp_version(),
         "ffmpegAvailable": ffmpeg_ok,
+        "ffmpegSource": ffmpeg_source,
     })
 
 
@@ -508,7 +533,8 @@ def stream():
         quality = "720p"
 
     is_audio = quality.startswith("audio_")
-    ffmpeg_ok = is_ffmpeg_available()
+    ffmpeg_exe, _ = resolve_ffmpeg()
+    ffmpeg_ok = bool(ffmpeg_exe)
 
     # Fast HEAD response so browsers never trigger duplicate yt-dlp downloads
     if request.method == "HEAD":
@@ -533,6 +559,8 @@ def stream():
         "socket_timeout": 30,
         "retries": 3,
     }
+    if ffmpeg_exe:
+        ydl_opts["ffmpeg_location"] = ffmpeg_exe
 
     if is_audio:
         bitrate = "320" if quality == "audio_320" else "128"
@@ -553,24 +581,26 @@ def stream():
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
             info = ydl.extract_info(target_url, download=True)
     except Exception as first_exc:
-        # Automatic fallback to best single-file progressive MP4 if requested format is unavailable or ffmpeg is missing
-        if not is_audio:
+        # Clean any partial files before retrying with universal single-file fallback
+        for f in os.listdir(tmp_dir):
             try:
-                fallback_opts = {
-                    "outtmpl": out_tmpl,
-                    "quiet": True,
-                    "no_warnings": True,
-                    "noplaylist": True,
-                    "socket_timeout": 30,
-                    "retries": 3,
-                    "format": "best[ext=mp4]/best",
-                }
-                with yt_dlp.YoutubeDL(fallback_opts) as ydl:
-                    info = ydl.extract_info(target_url, download=True)
-            except Exception as exc:
-                shutil.rmtree(tmp_dir, ignore_errors=True)
-                return jsonify({"ok": False, "error": f"Download failed: {exc}"}), 500
-        else:
+                os.remove(os.path.join(tmp_dir, f))
+            except OSError:
+                pass
+
+        fallback_opts: dict = {
+            "outtmpl": out_tmpl,
+            "quiet": True,
+            "no_warnings": True,
+            "noplaylist": True,
+            "socket_timeout": 30,
+            "retries": 3,
+            "format": "bestaudio[ext=m4a]/best[ext=mp4]/best" if is_audio else "best[ext=mp4]/best",
+        }
+        try:
+            with yt_dlp.YoutubeDL(fallback_opts) as ydl:
+                info = ydl.extract_info(target_url, download=True)
+        except Exception:
             shutil.rmtree(tmp_dir, ignore_errors=True)
             return jsonify({"ok": False, "error": f"Download failed: {first_exc}"}), 500
 
@@ -624,11 +654,12 @@ def stream():
 
 
 if __name__ == "__main__":
+    _ff_exe, _ff_src = resolve_ffmpeg()
     print("=" * 60)
     print("  Salman Jatt (SJ) — PC Local Engine (yt-dlp)")
     print(f"  Listening on : http://{HOST}:{PORT}")
     print(f"  yt-dlp       : {get_ytdlp_version() or 'installed'}")
-    print(f"  ffmpeg       : {'available (4K merge & MP3 ready)' if FFMPEG_AVAILABLE else 'not found (progressive MP4/M4A mode)'}")
+    print(f"  ffmpeg       : {'available via ' + _ff_src + ' (4K/1080p merge & MP3 ready)' if _ff_exe else 'not found (single-file progressive MP4 mode)'}")
     print("  Keep this window open while using Salman Jatt.")
     print("=" * 60)
     app.run(host=HOST, port=PORT, debug=False, threaded=True)
@@ -668,8 +699,8 @@ export function buildPcStartBat(): string {
     '  exit /b 1',
     ')',
     '',
-    'echo [1/2] Installing/updating yt-dlp, flask, and flask-cors...',
-    '%PY_CMD% -m pip install -U yt-dlp flask flask-cors',
+    'echo [1/2] Installing/updating yt-dlp, flask, flask-cors, and imageio-ffmpeg...',
+    '%PY_CMD% -m pip install -U yt-dlp flask flask-cors imageio-ffmpeg',
     'if errorlevel 1 (',
     '  echo.',
     '  echo [WARNING] pip install returned an error. Trying to start anyway...',

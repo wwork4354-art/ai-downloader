@@ -188,7 +188,7 @@ export function IntegrationView({
                 PC Local Engine (yt-dlp)
               </h3>
               <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                Runs on <span className="font-mono text-slate-700 dark:text-slate-300">{PC_ENGINE_URL}</span> · Flask + flask-cors + yt-dlp · Up to 4K MP4 &amp; 320kbps MP3
+                Runs on <span className="font-mono text-slate-700 dark:text-slate-300">{PC_ENGINE_URL}</span> · Flask + flask-cors + yt-dlp + imageio-ffmpeg · Up to 4K MP4 &amp; 320kbps MP3
               </p>
             </div>
           </div>
@@ -228,7 +228,7 @@ export function IntegrationView({
 
         <ol className="space-y-1.5 text-xs text-slate-600 dark:text-slate-400 list-decimal list-inside">
           <li>Download both <span className="font-mono text-slate-800 dark:text-slate-200">server.py</span> and <span className="font-mono text-slate-800 dark:text-slate-200">start-salman-jatt-pc.bat</span> into the same folder.</li>
-          <li>Double-click <span className="font-mono text-slate-800 dark:text-slate-200">start-salman-jatt-pc.bat</span> to install <span className="font-mono">yt-dlp</span>, <span className="font-mono">flask</span>, and <span className="font-mono">flask-cors</span> and launch the engine.</li>
+          <li>Double-click <span className="font-mono text-slate-800 dark:text-slate-200">start-salman-jatt-pc.bat</span> to install <span className="font-mono">yt-dlp</span>, <span className="font-mono">flask</span>, <span className="font-mono">flask-cors</span>, and <span className="font-mono">imageio-ffmpeg</span> and launch the engine automatically.</li>
           <li>Keep the terminal window open — the green <strong>PC Engine Connected</strong> badge will light up automatically.</li>
         </ol>
 
@@ -252,7 +252,7 @@ export function IntegrationView({
         </div>
 
         <p className="text-[11px] text-slate-500 dark:text-slate-400">
-          Tip: Install <span className="font-mono">ffmpeg</span> on your PC for merged 1080p/4K MP4 video and true 320kbps MP3 audio. Without it, Salman Jatt streams the best single-file MP4/M4A directly.
+          Automatic FFmpeg included: <span className="font-mono">imageio-ffmpeg</span> is installed by the launcher so 1080p Full HD, 4K MP4 merging, and 320kbps MP3 work with zero manual setup. If FFmpeg is unavailable, it automatically falls back to the best single-file MP4 (<span className="font-mono">best[ext=mp4]/best</span>).
         </p>
       </section>
 

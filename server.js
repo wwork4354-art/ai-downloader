@@ -1153,12 +1153,47 @@ function extractSocialMediaFromHtml(html) {
   const title = extractMetaTag(html, "og:title") || extractMetaTag(html, "twitter:title") || extractTitleTag(html);
   return { videoUrl, sdVideoUrl, imageUrl, title };
 }
+var SERVER_PROGRESSIVE_MP4_ITAGS = /* @__PURE__ */ new Set(["38", "37", "22", "59", "78", "18"]);
+function extractServerItag(urlStr) {
+  try {
+    const u = new URL(urlStr);
+    const itag = u.searchParams.get("itag");
+    return itag && /^\d+$/.test(itag) ? itag : null;
+  } catch {
+    const m = String(urlStr || "").match(/[?&]itag=(\d+)/);
+    return m ? m[1] : null;
+  }
+}
+function isServerManifestUrl(urlStr) {
+  const lower = String(urlStr || "").toLowerCase();
+  return lower.includes(".m3u8") || lower.includes(".mpd") || lower.includes("/api/manifest/");
+}
+function serverHeightForItag(itag) {
+  switch (itag) {
+    case "38":
+      return 3072;
+    case "37":
+      return 1080;
+    case "22":
+      return 720;
+    case "59":
+    case "78":
+      return 480;
+    case "18":
+      return 360;
+    default:
+      return 0;
+  }
+}
 function buildServerYouTubeLadder(muxedStreams, audioStreams, videoId) {
-  const sortedMuxed = [...muxedStreams].sort((a, b) => b.height - a.height);
+  const itagPriority = (itag) => itag === "22" ? 3 : itag === "18" ? 2 : itag && SERVER_PROGRESSIVE_MP4_ITAGS.has(itag) ? 1 : 0;
+  const sortedMuxed = [...muxedStreams].sort(
+    (a, b) => b.height - a.height || itagPriority(b.itag) - itagPriority(a.itag)
+  );
   const bestMuxed = sortedMuxed[0] || null;
   const bestAudio = audioStreams[0] || null;
   const lowAudio = audioStreams[audioStreams.length - 1] || bestAudio;
-  const fallbackStreamUrl = bestMuxed?.url || bestAudio?.url || void 0;
+  const bestCombinedVideoUrl = bestMuxed?.url || void 0;
   const videoFormats = [
     { id: "2160p", height: 2160, label: "4K (2160p MP4)", shortLabel: "4K MP4", resolution: "3840\xD72160" },
     { id: "1080p", height: 1080, label: "Full HD (1080p MP4)", shortLabel: "1080p MP4", resolution: "1920\xD71080" },
@@ -1178,7 +1213,7 @@ function buildServerYouTubeLadder(muxedStreams, audioStreams, videoId) {
       resolution: exact?.qualityLabel || p.resolution,
       fps: exact?.fps,
       sizeBytes: exact?.sizeBytes ?? null,
-      sourceUrl: exact?.url || fallbackStreamUrl,
+      sourceUrl: exact?.url || bestCombinedVideoUrl,
       directMatch: Boolean(exact),
       needsTool: !bestMuxed
     };
@@ -1278,14 +1313,30 @@ async function tryServerPipedYouTube(urlStr, attempts) {
       }
       const videoStreams = Array.isArray(d.videoStreams) ? d.videoStreams : [];
       const audioStreams = Array.isArray(d.audioStreams) ? d.audioStreams : [];
-      const muxed = videoStreams.filter((v) => !v.videoOnly && typeof v.url === "string" && String(v.mimeType || "").includes("mp4")).map((v) => ({
-        url: String(v.url),
-        height: typeof v.height === "number" && v.height > 0 ? v.height : parseServerHeight(v.quality),
-        qualityLabel: v.quality ? String(v.quality) : void 0,
-        fps: typeof v.fps === "number" ? v.fps : void 0,
-        sizeBytes: typeof v.contentLength === "number" && v.contentLength > 0 ? v.contentLength : null
-      }));
-      const audioSorted = audioStreams.filter((a) => typeof a.url === "string").sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0)).map((a) => ({
+      const muxed = videoStreams.filter((v) => {
+        if (v?.videoOnly !== false) return false;
+        if (typeof v?.url !== "string" || !/^https?:\/\//i.test(v.url)) return false;
+        if (isServerManifestUrl(v.url)) return false;
+        const mime = String(v.mimeType || v.format || "").toLowerCase();
+        if (mime.startsWith("audio/")) return false;
+        const itag = extractServerItag(v.url);
+        const isMp4 = mime.includes("mp4") || itag !== null && SERVER_PROGRESSIVE_MP4_ITAGS.has(itag);
+        if (!isMp4) return false;
+        return itag === null || SERVER_PROGRESSIVE_MP4_ITAGS.has(itag);
+      }).map((v) => {
+        const url = String(v.url);
+        const itag = extractServerItag(url);
+        const height = (typeof v.height === "number" && v.height > 0 ? v.height : 0) || parseServerHeight(v.quality) || serverHeightForItag(itag);
+        return {
+          url,
+          height,
+          itag,
+          qualityLabel: v.quality ? String(v.quality) : height > 0 ? `${height}p` : void 0,
+          fps: typeof v.fps === "number" ? v.fps : void 0,
+          sizeBytes: typeof v.contentLength === "number" && v.contentLength > 0 ? v.contentLength : null
+        };
+      });
+      const audioSorted = audioStreams.filter((a) => typeof a?.url === "string" && /^https?:\/\//i.test(a.url) && !isServerManifestUrl(a.url)).sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0)).map((a) => ({
         url: String(a.url),
         container: String(a.format || "m4a").toLowerCase().includes("webm") ? "webm" : "m4a",
         bitrate: a.quality ? String(a.quality) : void 0,
@@ -1359,14 +1410,32 @@ async function tryServerInvidiousYouTube(urlStr, attempts) {
       }
       const formatStreams = Array.isArray(d.formatStreams) ? d.formatStreams : [];
       const adaptiveFormats = Array.isArray(d.adaptiveFormats) ? d.adaptiveFormats : [];
-      const muxed = formatStreams.filter((v) => typeof v?.url === "string" && String(v?.container || v?.type || "").toLowerCase().includes("mp4")).map((v) => ({
-        url: String(v.url),
-        height: parseServerHeight(v.qualityLabel || v.quality),
-        qualityLabel: v.qualityLabel || v.quality ? String(v.qualityLabel || v.quality) : void 0,
-        fps: typeof v.fps === "number" ? v.fps : void 0,
-        sizeBytes: v.clen && /^\d+$/.test(String(v.clen)) ? Number(v.clen) : null
-      }));
-      const audioStreams = adaptiveFormats.filter((a) => typeof a?.url === "string" && String(a?.type || "").startsWith("audio/")).sort((a, b) => Number(b.bitrate || 0) - Number(a.bitrate || 0)).map((a) => {
+      const muxed = formatStreams.filter((v) => {
+        if (typeof v?.url !== "string" || !/^https?:\/\//i.test(v.url)) return false;
+        if (isServerManifestUrl(v.url)) return false;
+        const typeStr = String(v?.container || v?.type || "").toLowerCase();
+        const itag = v?.itag ? String(v.itag) : extractServerItag(v.url);
+        const isProgressive = itag !== null && SERVER_PROGRESSIVE_MP4_ITAGS.has(itag);
+        if (!typeStr.includes("mp4") && !isProgressive) return false;
+        if (typeStr.startsWith("audio/")) return false;
+        if (typeStr.includes("codecs=") && !typeStr.includes("mp4a") && !isProgressive) return false;
+        return true;
+      }).map((v) => {
+        const url = String(v.url);
+        const itag = v?.itag ? String(v.itag) : extractServerItag(url);
+        const height = parseServerHeight(v.qualityLabel || v.quality) || serverHeightForItag(itag);
+        return {
+          url,
+          height,
+          itag,
+          qualityLabel: v.qualityLabel || v.quality ? String(v.qualityLabel || v.quality) : height > 0 ? `${height}p` : void 0,
+          fps: typeof v.fps === "number" ? v.fps : void 0,
+          sizeBytes: v.clen && /^\d+$/.test(String(v.clen)) ? Number(v.clen) : null
+        };
+      });
+      const audioStreams = adaptiveFormats.filter(
+        (a) => typeof a?.url === "string" && /^https?:\/\//i.test(a.url) && !isServerManifestUrl(a.url) && String(a?.type || "").startsWith("audio/")
+      ).sort((a, b) => Number(b.bitrate || 0) - Number(a.bitrate || 0)).map((a) => {
         const isWebm = String(a.container || a.type || "").toLowerCase().includes("webm");
         return {
           url: String(a.url),
@@ -2932,6 +3001,19 @@ async function runHttpSegment(job, seg, targetUrl, controller) {
   if (!response.body) {
     throw new Error("Response body is empty.");
   }
+  const segCt = (response.headers.get("content-type") || "").toLowerCase();
+  if (segCt.includes("text/html") && !/\.html?$/i.test(job.filename)) {
+    await response.body.cancel().catch(() => {
+    });
+    throw new Error("Upstream returned an HTML page instead of a playable media file.");
+  }
+  if ((job.category === "video" || job.category === "audio") && /^(text\/plain|application\/json|application\/xml|text\/xml|application\/xhtml\+xml|application\/vnd\.apple\.mpegurl|application\/x-mpegurl|application\/dash\+xml)/i.test(
+    segCt
+  )) {
+    await response.body.cancel().catch(() => {
+    });
+    throw new Error(`Upstream returned non-media Content-Type (${segCt.split(";")[0]}).`);
+  }
   const flags = response.status === 206 && existingSize > 0 ? "a" : "w";
   if (flags === "w") {
     seg.downloaded = 0;
@@ -3238,6 +3320,32 @@ async function startJobExecution(job) {
       fs3.rmSync(segPath, { force: true });
     }
     const stat = fs3.statSync(finalDest);
+    if (job.category === "video" || job.category === "audio") {
+      if (stat.size <= 1e5) {
+        fs3.rmSync(finalDest, { force: true });
+        throw new Error(
+          "Downloaded media is too small (100 KB or less) and would play blank in VLC. Try another quality or use the PC Local Engine (yt-dlp)."
+        );
+      }
+      const fd = fs3.openSync(finalDest, "r");
+      const head = Buffer.alloc(64);
+      const bytesRead = fs3.readSync(fd, head, 0, 64, 0);
+      fs3.closeSync(fd);
+      const headText = head.subarray(0, bytesRead).toString("utf8").trimStart().toLowerCase();
+      if (headText.startsWith("<!doctype") || headText.startsWith("<html") || headText.startsWith("<?xml") || headText.startsWith("<error") || headText.startsWith("{") || headText.startsWith("[") || headText.startsWith("#extm3u")) {
+        fs3.rmSync(finalDest, { force: true });
+        throw new Error("Downloaded file contains an HTML/XML/JSON error page instead of playable media.");
+      }
+      if (/\.(mp4|m4a|mov|m4v)$/i.test(finalName) && bytesRead >= 8) {
+        const box = head.subarray(4, 8).toString("ascii");
+        if (!["ftyp", "moov", "mdat", "free", "wide", "skip", "styp"].includes(box)) {
+          fs3.rmSync(finalDest, { force: true });
+          throw new Error(
+            "Downloaded file is not a valid MP4/M4A video container. Try another quality or use the PC Local Engine (yt-dlp)."
+          );
+        }
+      }
+    }
     job.outputPath = finalDest;
     job.totalBytes = stat.size;
     job.downloadedBytes = stat.size;
@@ -3572,8 +3680,25 @@ async function startServer() {
     if (!job || !job.outputPath || !fs3.existsSync(job.outputPath)) {
       return res.status(404).json({ error: "Downloaded file is no longer available." });
     }
-    const safeName = sanitizeFilename(job.filename);
-    res.download(job.outputPath, safeName);
+    const safeName = sanitizeFilename(job.filename, `${job.title || "video"}.${job.container || "mp4"}`);
+    const stat = fs3.statSync(job.outputPath);
+    res.setHeader("Content-Type", "application/octet-stream");
+    res.setHeader("Content-Length", String(stat.size));
+    res.setHeader(
+      "Content-Disposition",
+      `attachment; filename="${safeName.replace(/"/g, "")}"; filename*=UTF-8''${encodeURIComponent(safeName)}`
+    );
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Cache-Control", "no-store");
+    const stream = fs3.createReadStream(job.outputPath);
+    stream.on("error", () => {
+      if (!res.headersSent) {
+        res.status(500).json({ error: "Failed to read downloaded file." });
+      } else {
+        res.destroy();
+      }
+    });
+    stream.pipe(res);
   });
   app.post("/api/convert", async (req, res) => {
     const ffmpegVer = await findFfmpegVersion();
