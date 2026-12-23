@@ -321,11 +321,15 @@ function buildCobaltResultFromJson(
         ? d.filename.match(/\.([a-z0-9]{2,5})$/i)?.[1]?.toLowerCase()
         : null;
     const container = extGuess || 'mp4';
-    const category: MediaCategory = ['mp3', 'm4a', 'wav', 'ogg', 'opus'].includes(container)
+    const detectedCategory: MediaCategory = ['mp3', 'm4a', 'wav', 'ogg', 'opus'].includes(container)
       ? 'audio'
       : ['jpg', 'jpeg', 'png', 'webp', 'gif'].includes(container)
       ? 'image'
       : 'video';
+    if (platform.id === 'youtube' && detectedCategory === 'image') {
+      return null;
+    }
+    const category: MediaCategory = detectedCategory;
 
     return {
       url: targetUrl,
@@ -365,6 +369,7 @@ function buildCobaltResultFromJson(
     if (!chosen || typeof chosen.url !== 'string') return null;
 
     const isPhoto = chosen.type === 'photo';
+    if (platform.id === 'youtube' && isPhoto) return null;
     const category: MediaCategory = isPhoto ? 'image' : 'video';
     const container = isPhoto ? 'jpg' : 'mp4';
     const thumb = typeof chosen.thumb === 'string' ? chosen.thumb : isPhoto ? chosen.url : null;
@@ -1234,12 +1239,12 @@ async function tryPipedYouTubeClient(
         author,
         durationSec,
         thumbnailUrl: thumb,
-        category: hasMuxedVideo ? 'video' : 'audio',
-        isDirectMedia: true,
+        category: 'video',
+        isDirectMedia: hasMuxedVideo,
         supportsRanges: true,
         contentType: hasMuxedVideo ? 'video/mp4' : 'audio/mp4',
         contentLength: bestSize,
-        suggestedFilename: `${title}.${hasMuxedVideo ? 'mp4' : 'mp3'}`,
+        suggestedFilename: `${title}.mp4`,
         formats,
         engineUsed: 'piped',
         serverUsed: host,
@@ -1422,12 +1427,12 @@ async function tryInvidiousYouTubeClient(
         author,
         durationSec,
         thumbnailUrl: thumb,
-        category: hasMuxedVideo ? 'video' : 'audio',
-        isDirectMedia: true,
+        category: 'video',
+        isDirectMedia: hasMuxedVideo,
         supportsRanges: true,
         contentType: hasMuxedVideo ? 'video/mp4' : 'audio/mp4',
         contentLength: bestSize,
-        suggestedFilename: `${title}.${hasMuxedVideo ? 'mp4' : 'mp3'}`,
+        suggestedFilename: `${title}.mp4`,
         formats,
         engineUsed: 'invidious',
         serverUsed: host,

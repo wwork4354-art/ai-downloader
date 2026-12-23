@@ -1340,12 +1340,12 @@ async function tryServerPipedYouTube(
           author: d.uploader || 'YouTube',
           durationSec: typeof d.duration === 'number' && d.duration > 0 ? d.duration : null,
           thumbnailUrl: thumb,
-          category: hasMuxedVideo ? 'video' : 'audio',
-          isDirectMedia: true,
+          category: 'video',
+          isDirectMedia: hasMuxedVideo,
           supportsRanges: true,
           contentType: hasMuxedVideo ? 'video/mp4' : 'audio/mp4',
           contentLength: bestSize,
-          suggestedFilename: `${title}.${hasMuxedVideo ? 'mp4' : 'mp3'}`,
+          suggestedFilename: `${title}.mp4`,
           formats,
           engineUsed: 'piped',
           serverUsed: host,
@@ -1470,12 +1470,12 @@ async function tryServerInvidiousYouTube(
           author: d.author || 'YouTube',
           durationSec: typeof d.lengthSeconds === 'number' && d.lengthSeconds > 0 ? d.lengthSeconds : null,
           thumbnailUrl: thumb,
-          category: hasMuxedVideo ? 'video' : 'audio',
-          isDirectMedia: true,
+          category: 'video',
+          isDirectMedia: hasMuxedVideo,
           supportsRanges: true,
           contentType: hasMuxedVideo ? 'video/mp4' : 'audio/mp4',
           contentLength: bestSize,
-          suggestedFilename: `${title}.${hasMuxedVideo ? 'mp4' : 'mp3'}`,
+          suggestedFilename: `${title}.mp4`,
           formats,
           engineUsed: 'invidious',
           serverUsed: host,
@@ -1527,11 +1527,15 @@ function buildServerCobaltProbe(
     const container =
       (typeof d.filename === 'string' && d.filename.match(/\.([a-z0-9]{2,5})$/i)?.[1]?.toLowerCase()) ||
       'mp4';
-    const category: MediaCategory = ['mp3', 'm4a', 'wav', 'ogg', 'opus'].includes(container)
+    const detectedCategory: MediaCategory = ['mp3', 'm4a', 'wav', 'ogg', 'opus'].includes(container)
       ? 'audio'
       : ['jpg', 'jpeg', 'png', 'webp', 'gif'].includes(container)
       ? 'image'
       : 'video';
+    if (platform.id === 'youtube' && detectedCategory === 'image') {
+      return null;
+    }
+    const category: MediaCategory = detectedCategory;
     return {
       url: urlStr,
       platform: platform.id,
@@ -1556,9 +1560,11 @@ function buildServerCobaltProbe(
     };
   }
   if (d.status === 'picker' && Array.isArray(d.picker) && d.picker.length > 0) {
-    const first = d.picker.find((p: any) => typeof p?.url === 'string');
+    const firstVideo = d.picker.find((p: any) => p?.type === 'video' && typeof p?.url === 'string');
+    const first = firstVideo || d.picker.find((p: any) => typeof p?.url === 'string');
     if (!first) return null;
     const isPhoto = first.type === 'photo';
+    if (platform.id === 'youtube' && isPhoto) return null;
     const category: MediaCategory = isPhoto ? 'image' : 'video';
     const container = isPhoto ? 'jpg' : 'mp4';
     const thumb = typeof first.thumb === 'string' ? first.thumb : isPhoto ? first.url : null;

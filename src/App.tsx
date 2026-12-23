@@ -126,6 +126,7 @@ export default function App() {
 
   const [jobs, setJobs] = useState<DownloadJob[]>([]);
   const [localJobs, setLocalJobs] = useState<DownloadJob[]>(() => loadLocalJobs());
+  const [mirroredServerJobs, setMirroredServerJobs] = useState<Record<string, string>>({});
   const [backendAvailable, setBackendAvailable] = useState<boolean>(true);
   const [search, setSearch] = useState('');
   const [urlInput, setUrlInput] = useState('');
@@ -348,6 +349,9 @@ export default function App() {
         if (j.status === 'completed' && (!j.completedAt || now - j.completedAt > 8000)) {
           autoSavedJobIdsRef.current.add(j.id);
         }
+        if (j.status === 'error') {
+          autoSavedJobIdsRef.current.add(`mirror:${j.id}`);
+        }
       }
     }
 
@@ -365,6 +369,16 @@ export default function App() {
           .catch(() => {
             showToast(`Click the green download icon to save ${j.filename}`, 'error');
           });
+      } else if (
+        j.status === 'error' &&
+        isYouTubeUrl(j.url, j.platform) &&
+        j.category !== 'image' &&
+        j.category !== 'file' &&
+        !autoSavedJobIdsRef.current.has(`mirror:${j.id}`)
+      ) {
+        autoSavedJobIdsRef.current.add(`mirror:${j.id}`);
+        const mirrorUrl = triggerFastHdMirror(j.url, 'savefrom');
+        setMirroredServerJobs((prev) => ({ ...prev, [j.id]: mirrorUrl }));
       }
     }
   }, [jobs, backendAvailable]);
@@ -383,12 +397,16 @@ export default function App() {
     }).catch(() => {});
   };
 
-  const runProbeUrl = async (rawTarget: string) => {
+  const runProbeUrl = async (rawTarget: string, preservePrefs = false) => {
     const target = rawTarget.trim();
     if (!target) {
       setProbeError('Paste a video, audio, or image URL first.');
       grabberRef.current?.focus();
       return;
+    }
+    if (!preservePrefs) {
+      setPreferredCategory(null);
+      setPreferredQuality(null);
     }
     setProbeError(null);
     setProbing(true);
@@ -436,6 +454,13 @@ export default function App() {
         } catch (clientErr) {
           if (!resolvedProbe) throw clientErr;
         }
+      }
+      if (resolvedProbe && isYouTubeUrl(resolvedProbe.url, resolvedProbe.platform) && resolvedProbe.category === 'image') {
+        resolvedProbe = {
+          ...resolvedProbe,
+          category: 'video',
+          suggestedFilename: `${resolvedProbe.title.replace(/\.[a-z0-9]{2,5}$/i, '')}.mp4`,
+        };
       }
       setProbeResult(resolvedProbe);
 
@@ -528,22 +553,31 @@ export default function App() {
       return;
     }
 
+    const incomingIsYouTube = isYouTubeUrl(incoming);
     const validMode: MediaCategory | null =
       paramMode === 'video' || paramMode === 'audio' || paramMode === 'image' || paramMode === 'file'
-        ? paramMode
+        ? incomingIsYouTube && paramMode === 'image' && !paramAutostart
+          ? 'video'
+          : paramMode
+        : incomingIsYouTube
+        ? 'video'
         : null;
     if (validMode) {
       setPreferredCategory(validMode);
+    } else {
+      setPreferredCategory(null);
     }
-    if (paramQuality) {
-      setPreferredQuality(paramQuality);
-    }
+    const cleanQuality =
+      incomingIsYouTube && paramQuality?.startsWith('image_') && !paramAutostart
+        ? null
+        : paramQuality || null;
+    setPreferredQuality(cleanQuality);
     if (paramAutostart) {
-      autostartRef.current = { category: validMode, quality: paramQuality || null };
+      autostartRef.current = { category: validMode, quality: cleanQuality };
     }
     setUrlInput(incoming);
     setActiveView('downloads');
-    void runProbeUrl(incoming);
+    void runProbeUrl(incoming, true);
   }, []);
 
   const handlePasteFromClipboard = async () => {
@@ -604,6 +638,8 @@ export default function App() {
         thumbnailUrl: payload.thumbnailUrl,
       });
       setProbeResult(null);
+      setPreferredCategory(null);
+      setPreferredQuality(null);
       setUrlInput('');
       return;
     }
@@ -647,6 +683,8 @@ export default function App() {
       };
       setLocalJobs((prev) => [localJob, ...prev]);
       setProbeResult(null);
+      setPreferredCategory(null);
+      setPreferredQuality(null);
       setUrlInput('');
       if (hasUrl && payload.startImmediately) {
         startTurboDownload(
@@ -717,12 +755,16 @@ export default function App() {
             thumbnailUrl: payload.thumbnailUrl,
           });
           setProbeResult(null);
+          setPreferredCategory(null);
+          setPreferredQuality(null);
           setUrlInput('');
           return;
         }
         throw new Error(parsed.data?.error || 'Could not start download.');
       }
       setProbeResult(null);
+      setPreferredCategory(null);
+      setPreferredQuality(null);
       setUrlInput('');
       showToast(
         payload.startImmediately
@@ -741,6 +783,8 @@ export default function App() {
           thumbnailUrl: payload.thumbnailUrl,
         });
         setProbeResult(null);
+        setPreferredCategory(null);
+        setPreferredQuality(null);
         setUrlInput('');
       } else {
         showToast(err?.message || 'Failed to add download.', 'error');
@@ -957,10 +1001,25 @@ export default function App() {
   };
 
   const allJobs = useMemo(() => {
-    const merged = [...localJobs, ...jobs];
+    const serverOverlay = jobs.map((j) => {
+      const mUrl = mirroredServerJobs[j.id];
+      if (!mUrl) return j;
+      return {
+        ...j,
+        status: 'completed' as const,
+        progress: 100,
+        speedBps: 0,
+        etaSec: 0,
+        errorMessage: null,
+        hasOutputFile: false,
+        openedInMirror: true,
+        mirrorUrl: mUrl,
+      };
+    });
+    const merged = [...localJobs, ...serverOverlay];
     merged.sort((a, b) => b.createdAt - a.createdAt);
     return merged;
-  }, [jobs, localJobs]);
+  }, [jobs, localJobs, mirroredServerJobs]);
 
   const filteredJobs = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -1244,14 +1303,14 @@ export default function App() {
                     setActiveView('dub');
                   }}
                   onOpenSettings={() => setActiveView('settings')}
-                  onOpenMirror={(targetUrl, provider) =>
+                  onOpenMirror={(targetUrl, provider, meta) =>
                     triggerFastHdMirror(targetUrl, provider, {
                       title: probeResult.title,
-                      filename: probeResult.suggestedFilename,
-                      category: preferredCategory || probeResult.category,
-                      formatId: preferredQuality || '1080p',
-                      formatLabel: preferredQuality === '2160p' ? '4K MP4' : '1080p MP4',
-                      container: 'mp4',
+                      filename: `${probeResult.title.replace(/\.[a-z0-9]{2,5}$/i, '')}.${meta?.container || 'mp4'}`,
+                      category: meta?.category || 'video',
+                      formatId: meta?.formatId || '1080p',
+                      formatLabel: meta?.formatLabel || '1080p MP4',
+                      container: meta?.container || 'mp4',
                       thumbnailUrl: probeResult.thumbnailUrl,
                     })
                   }

@@ -32,7 +32,16 @@ interface ProbePanelProps {
   onClose: () => void;
   onOpenDub?: (url: string) => void;
   onOpenSettings?: () => void;
-  onOpenMirror?: (url: string, provider?: MirrorProvider) => void;
+  onOpenMirror?: (
+    url: string,
+    provider?: MirrorProvider,
+    meta?: {
+      category?: MediaCategory;
+      formatId?: string;
+      formatLabel?: string;
+      container?: string;
+    }
+  ) => void;
   onStartDownload: (payload: {
     url: string;
     resolvedUrl: string | null;
@@ -65,10 +74,23 @@ export function ProbePanel({
   onOpenMirror,
   onStartDownload,
 }: ProbePanelProps) {
-  const [selectedCategory, setSelectedCategory] = useState<MediaCategory>(
-    initialCategory || probe.category
+  const isYouTubeProbe = isYouTubeUrl(probe.url, probe.platform);
+  const resolveDefaultCategory = (
+    p: ProbeResult,
+    initCat?: MediaCategory | null
+  ): MediaCategory => {
+    if (isYouTubeUrl(p.url, p.platform)) {
+      return initCat === 'audio' ? 'audio' : 'video';
+    }
+    return initCat || (p.category === 'audio' ? 'audio' : p.category);
+  };
+  const [selectedCategory, setSelectedCategory] = useState<MediaCategory>(() =>
+    resolveDefaultCategory(probe, initialCategory)
   );
-  const [selectedFormatId, setSelectedFormatId] = useState<string>(initialQuality || '');
+  const [selectedFormatId, setSelectedFormatId] = useState<string>(() =>
+    isYouTubeProbe && initialQuality?.startsWith('image_') ? '' : initialQuality || ''
+  );
+  const [userSwitchedTab, setUserSwitchedTab] = useState(false);
   const [connections, setConnections] = useState<number>(defaultConnections);
   const [filename, setFilename] = useState<string>(probe.title);
   const [submitting, setSubmitting] = useState(false);
@@ -195,23 +217,40 @@ function formatHeightRank(fmt: FormatOption): number {
   }, [probe, selectedCategory]);
 
   useEffect(() => {
-    setSelectedCategory(initialCategory || (probe.category === 'audio' ? 'audio' : probe.category));
-    setSelectedFormatId(initialQuality || '');
+    const nextCat = resolveDefaultCategory(probe, initialCategory);
+    const yt = isYouTubeUrl(probe.url, probe.platform);
+    setSelectedCategory(nextCat);
+    setSelectedFormatId(yt && initialQuality?.startsWith('image_') ? '' : initialQuality || '');
+    setUserSwitchedTab(false);
     setFilename(probe.title);
     setImgBroken(false);
     setUseDirectThumb(false);
     setShowTrace(false);
+    setDirectSaveError(null);
   }, [probe, initialCategory, initialQuality]);
 
   useEffect(() => {
     if (!filteredFormats.length) return;
     if (selectedFormatId && filteredFormats.some((f) => f.id === selectedFormatId)) return;
 
-    const requested = initialQuality
-      ? filteredFormats.find((f) => f.id === initialQuality)
-      : undefined;
+    const requested =
+      !userSwitchedTab && initialQuality && !(isYouTubeProbe && initialQuality.startsWith('image_'))
+        ? filteredFormats.find((f) => f.id === initialQuality)
+        : undefined;
     if (requested) {
       setSelectedFormatId(requested.id);
+      return;
+    }
+
+    if (isYouTubeProbe && selectedCategory === 'video') {
+      const ytPreferred =
+        filteredFormats.find((f) => f.id === '1080p' && f.directMatch && f.sourceUrl) ||
+        filteredFormats.find((f) => f.id === '720p' && f.directMatch && f.sourceUrl) ||
+        filteredFormats.find((f) => f.id === '1080p') ||
+        filteredFormats.find((f) => f.id === '720p') ||
+        filteredFormats.find((f) => f.directMatch && Boolean(f.sourceUrl)) ||
+        filteredFormats[0];
+      if (ytPreferred) setSelectedFormatId(ytPreferred.id);
       return;
     }
 
@@ -223,7 +262,7 @@ function formatHeightRank(fmt: FormatOption): number {
       filteredFormats.find((f) => Boolean(f.sourceUrl)) ||
       filteredFormats[0];
     if (preferred) setSelectedFormatId(preferred.id);
-  }, [selectedCategory, filteredFormats, selectedFormatId, initialQuality]);
+  }, [selectedCategory, filteredFormats, selectedFormatId, initialQuality, isYouTubeProbe, userSwitchedTab]);
 
   const activeFormat: FormatOption | undefined =
     filteredFormats.find((f) => f.id === selectedFormatId) || filteredFormats[0];
@@ -283,10 +322,21 @@ function formatHeightRank(fmt: FormatOption): number {
           { id: 'image', label: 'Image', icon: ImageIcon },
         ];
 
-  const isYouTube = isYouTubeUrl(probe.url, probe.platform);
+  const isYouTube = isYouTubeProbe;
   const triggerMirror = (provider: MirrorProvider = 'savefrom') => {
     if (onOpenMirror) {
-      onOpenMirror(probe.url, provider);
+      onOpenMirror(probe.url, provider, {
+        category: selectedCategory === 'image' ? 'video' : selectedCategory,
+        formatId: activeFormat?.category === 'image' ? '1080p' : activeFormat?.id || '1080p',
+        formatLabel:
+          activeFormat?.category === 'image'
+            ? '1080p MP4'
+            : activeFormat?.shortLabel || '1080p MP4',
+        container:
+          activeFormat?.category === 'image'
+            ? 'mp4'
+            : activeFormat?.container || (selectedCategory === 'audio' ? 'mp3' : 'mp4'),
+      });
     } else {
       openFastHdMirror(probe.url, provider);
     }
@@ -450,7 +500,12 @@ function formatHeightRank(fmt: FormatOption): number {
                   <button
                     key={tab.id}
                     type="button"
-                    onClick={() => setSelectedCategory(tab.id)}
+                    onClick={() => {
+                      setUserSwitchedTab(true);
+                      setSelectedCategory(tab.id);
+                      setSelectedFormatId('');
+                      setDirectSaveError(null);
+                    }}
                     className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
                       active
                         ? 'bg-white dark:bg-[#1E293B] text-slate-900 dark:text-white shadow-sm'

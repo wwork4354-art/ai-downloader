@@ -275,7 +275,20 @@ function switchToNextCorsProxy(session: TurboSession, reason: string): boolean {
   return true;
 }
 
+function shouldFastMirrorYouTube(session: TurboSession): boolean {
+  return Boolean(
+    session.onMirrorFallback &&
+      isYouTubeUrl(session.job.url, session.job.platform) &&
+      session.job.category !== 'image' &&
+      session.job.category !== 'file'
+  );
+}
+
 function handleDirectFallbackOrFail(session: TurboSession, reason: string) {
+  if (shouldFastMirrorYouTube(session)) {
+    failSession(session, reason);
+    return;
+  }
   if (switchToNextCorsProxy(session, reason)) return;
 
   // Only allow direct native anchor stream for same-origin Express backend URLs
@@ -558,6 +571,10 @@ async function runSession(session: TurboSession): Promise<void> {
   }
 
   if (results.includes('error')) {
+    if (shouldFastMirrorYouTube(session)) {
+      failSession(session, session.job.errorMessage || 'Stream blocked by CORS');
+      return;
+    }
     if (switchToNextCorsProxy(session, session.job.errorMessage || 'Stream fetch failed')) {
       return;
     }
