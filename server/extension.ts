@@ -39,6 +39,19 @@ function buildContentScript(appOrigin: string): string {
         transition: opacity 150ms ease, transform 150ms ease;
         user-select: none;
       }
+      .\${WRAP_CLASS}.sj-docked {
+        position: relative !important;
+        top: auto !important;
+        right: auto !important;
+        left: auto !important;
+        display: inline-flex !important;
+        flex-direction: row;
+        align-items: center;
+        margin-right: 8px;
+        flex-shrink: 0;
+        opacity: 1 !important;
+        pointer-events: auto !important;
+      }
       .\${WRAP_CLASS} .ai-dl-bar {
         display: inline-flex;
         align-items: center;
@@ -76,6 +89,13 @@ function buildContentScript(appOrigin: string): string {
         box-shadow: 0 14px 36px rgba(0, 0, 0, 0.56);
         backdrop-filter: blur(12px);
         display: none;
+      }
+      .\${WRAP_CLASS}.sj-docked .ai-dl-menu {
+        position: absolute;
+        top: calc(100% + 6px);
+        right: 0;
+        margin-top: 0;
+        z-index: 2147483647;
       }
       .\${WRAP_CLASS}.open .ai-dl-menu {
         display: block;
@@ -151,8 +171,10 @@ function buildContentScript(appOrigin: string): string {
     { label: 'Listen in Any Language', meta: '18+ Langs', mode: 'dub', quality: '', lang: 'ur-PK' },
   ];
 
+  const IS_YOUTUBE = /youtube\\.com|youtu\\.be/i.test(location.hostname);
+
   function ensureOverlay() {
-    if (wrap && document.body.contains(wrap)) return wrap;
+    if (wrap && document.contains(wrap)) return wrap;
     injectStyle();
     wrap = document.createElement('div');
     wrap.className = WRAP_CLASS;
@@ -209,7 +231,7 @@ function buildContentScript(appOrigin: string): string {
       wrap.style.pointerEvents = 'auto';
     });
     wrap.addEventListener('mouseleave', () => {
-      if (wrap.classList.contains('open')) return;
+      if (wrap.classList.contains('open') || wrap.classList.contains('sj-docked')) return;
       scheduleHide();
     });
 
@@ -225,14 +247,52 @@ function buildContentScript(appOrigin: string): string {
     return wrap;
   }
 
-  function positionOverlay(video) {
+  function isDocked() {
+    return Boolean(wrap && wrap.classList.contains('sj-docked'));
+  }
+
+  function mountYouTubeHeaderBar() {
+    if (!IS_YOUTUBE) return false;
+    const headerEnd = document.querySelector('#masthead #end, ytd-masthead #end, #masthead-container #end');
+    if (headerEnd) {
+      const el = ensureOverlay();
+      if (!el.classList.contains('sj-docked') || el.parentElement !== headerEnd) {
+        el.classList.add('sj-docked');
+        el.style.top = '';
+        el.style.right = '';
+        el.style.opacity = '1';
+        el.style.pointerEvents = 'auto';
+        headerEnd.insertBefore(el, headerEnd.firstChild);
+      }
+      return true;
+    }
+    return false;
+  }
+
+  function positionOutsideVideo(video) {
+    if (IS_YOUTUBE && mountYouTubeHeaderBar()) {
+      return true;
+    }
     const rect = video.getBoundingClientRect();
     if (rect.width < 180 || rect.height < 110 || rect.bottom < 0 || rect.top > window.innerHeight) {
       return false;
     }
     const el = ensureOverlay();
-    const top = Math.max(10, rect.top + 12);
-    const right = Math.max(12, window.innerWidth - rect.right + 12);
+    if (el.classList.contains('sj-docked')) {
+      el.classList.remove('sj-docked');
+      document.body.appendChild(el);
+    }
+    const barHeight = 36;
+    const gap = 8;
+    let top;
+    if (rect.top >= barHeight + gap + 4) {
+      top = rect.top - barHeight - gap;
+    } else if (window.innerHeight - rect.bottom >= barHeight + gap + 4) {
+      top = rect.bottom + gap;
+    } else {
+      top = 8;
+    }
+    const right = Math.max(12, window.innerWidth - rect.right);
     el.style.top = top + 'px';
     el.style.right = right + 'px';
     el.style.opacity = '1';
@@ -241,9 +301,10 @@ function buildContentScript(appOrigin: string): string {
   }
 
   function scheduleHide() {
+    if (isDocked()) return;
     if (hideTimer) clearTimeout(hideTimer);
     hideTimer = setTimeout(() => {
-      if (wrap && !wrap.classList.contains('open')) {
+      if (wrap && !wrap.classList.contains('open') && !wrap.classList.contains('sj-docked')) {
         wrap.style.opacity = '0';
         wrap.style.pointerEvents = 'none';
       }
@@ -256,7 +317,7 @@ function buildContentScript(appOrigin: string): string {
     const show = () => {
       activeVideo = video;
       if (hideTimer) clearTimeout(hideTimer);
-      positionOverlay(video);
+      positionOutsideVideo(video);
     };
     video.addEventListener('mouseenter', show);
     video.addEventListener('mousemove', show, { passive: true });
@@ -265,23 +326,27 @@ function buildContentScript(appOrigin: string): string {
   }
 
   function scan() {
+    if (IS_YOUTUBE) mountYouTubeHeaderBar();
     const videos = document.querySelectorAll('video');
     for (const v of videos) attachVideoListeners(v);
   }
 
-  // Always auto-show over YouTube's main player once loaded
+  // Dock cleanly in YouTube's top header bar (#masthead #end) so the video stays 100% unobstructed
   function checkYouTubePlayer() {
-    if (!/youtube\\.com|youtu\\.be/i.test(location.hostname)) return;
+    if (!IS_YOUTUBE) return;
+    mountYouTubeHeaderBar();
     const player = document.querySelector('#movie_player video, ytd-player video');
     if (player) {
       activeVideo = player;
       attachVideoListeners(player);
-      positionOverlay(player);
+      if (!isDocked()) positionOutsideVideo(player);
     }
   }
 
   scan();
-  setTimeout(checkYouTubePlayer, 1200);
+  setTimeout(checkYouTubePlayer, 800);
+  setTimeout(checkYouTubePlayer, 2000);
+  window.addEventListener('yt-navigate-finish', () => setTimeout(checkYouTubePlayer, 300));
   const observer = new MutationObserver(() => {
     scan();
     checkYouTubePlayer();
@@ -289,14 +354,15 @@ function buildContentScript(appOrigin: string): string {
   observer.observe(document.documentElement, { childList: true, subtree: true });
 
   window.addEventListener('scroll', () => {
-    if (activeVideo && wrap && wrap.style.opacity === '1') {
-      positionOverlay(activeVideo);
+    if (activeVideo && wrap && !isDocked() && wrap.style.opacity === '1') {
+      positionOutsideVideo(activeVideo);
     }
   }, { passive: true });
 
   window.addEventListener('resize', () => {
-    if (activeVideo && wrap && wrap.style.opacity === '1') {
-      positionOverlay(activeVideo);
+    if (IS_YOUTUBE && mountYouTubeHeaderBar()) return;
+    if (activeVideo && wrap && !isDocked() && wrap.style.opacity === '1') {
+      positionOutsideVideo(activeVideo);
     }
   }, { passive: true });
 })();
@@ -308,8 +374,8 @@ export function buildUserscript(appOrigin: string): string {
   return `// ==UserScript==
 // @name         Salman Jatt — IDM YouTube & Media Grabber
 // @namespace    ${safeOrigin}
-// @version      1.2.0
-// @description  Shows an IDM-style floating "SJ Salman Jatt" menu over YouTube, Instagram, Facebook, Snapchat, TikTok, Reddit, X, LinkedIn, and HTML5 videos to grab Songs (MP3) and Movies (4K/1080p/720p).
+// @version      1.5.0
+// @description  Shows an unobstructed "SJ Salman Jatt" menu in YouTube's header bar (or above videos on other sites) to grab Songs (MP3) and Movies (4K/1080p/720p).
 // @author       Salman Jatt
 // @match        *://*/*
 // @grant        none
@@ -326,9 +392,9 @@ function buildExtensionEntries(safeOrigin: string): ZipEntry[] {
     {
       manifest_version: 3,
       name: 'Salman Jatt — IDM YouTube Grabber',
-      version: '1.2.0',
+      version: '1.5.0',
       description:
-        'Shows an IDM-style floating SJ Salman Jatt button over YouTube, Instagram, Facebook, Snapchat, TikTok, Reddit, X, and LinkedIn videos to download Songs (MP3) and Movies (4K/1080p/720p).',
+        'Shows an unobstructed SJ Salman Jatt button in YouTube\'s header bar (or above videos on other sites) to download Songs (MP3) and Movies (4K/1080p/720p).',
       permissions: ['contextMenus', 'activeTab', 'scripting'],
       background: {
         service_worker: 'background.js',

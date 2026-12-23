@@ -70,28 +70,30 @@ export function IntegrationView() {
           Connect Salman Jatt Like IDM
         </h2>
         <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-          Show the floating <strong className="font-medium text-slate-700 dark:text-slate-200">Salman Jatt</strong> bar on top of playing YouTube songs, movies, and videos across Instagram, Facebook, Snapchat, TikTok, Reddit, X, and LinkedIn on PC and mobile.
+          Show the <strong className="font-medium text-slate-700 dark:text-slate-200">SJ Salman Jatt</strong> button neatly in YouTube&apos;s top header bar (or above videos on other sites) so the video screen stays 100% unobstructed.
         </p>
       </div>
 
-      {/* Interactive Live Preview of the Floating YouTube Bar */}
+      {/* Interactive Live Preview of the Docked YouTube Header Bar */}
       <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] overflow-hidden">
-        <div className="relative h-72 sm:h-80 bg-gradient-to-br from-slate-900 via-slate-800 to-[#0B0F17] flex items-center justify-center">
-          <div className="flex flex-col items-center gap-2 text-slate-400 pr-24 sm:pr-0">
-            <span className="flex h-12 w-12 items-center justify-center rounded-full bg-white/10 text-white">
-              <Play className="h-5 w-5 ml-0.5" />
+        {/* Simulated YouTube header bar with docked SJ Salman Jatt button */}
+        <div className="relative z-20 flex items-center justify-between gap-3 px-4 py-2.5 bg-white dark:bg-[#0F172A] border-b border-slate-200 dark:border-slate-800">
+          <div className="flex items-center gap-2 shrink-0">
+            <span className="inline-flex h-5 w-7 items-center justify-center rounded bg-red-600 text-[9px] font-bold text-white">
+              ▶
             </span>
-            <span className="text-xs text-slate-300 text-center px-4">
-              Click the floating button to preview how it works on YouTube
+            <span className="hidden sm:inline text-xs font-semibold text-slate-800 dark:text-slate-200">
+              YouTube Header
             </span>
           </div>
-
-          {/* Interactive preview of the floating overlay injected by extension/userscript */}
-          <div className="absolute top-3 right-3 flex flex-col items-end">
+          <div className="hidden sm:flex flex-1 max-w-xs items-center rounded-full border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0B0F17] px-3 py-1 text-[11px] text-slate-400">
+            Search
+          </div>
+          <div className="relative flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={() => setPreviewMenuOpen((prev) => !prev)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-blue-400/70 bg-[#0B0F17]/95 px-3 py-2 text-xs font-semibold text-white shadow-lg hover:bg-blue-600 transition-colors"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-blue-400/70 bg-[#0B0F17] px-2.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-blue-600 transition-colors"
             >
               <span className="flex h-4 w-4 items-center justify-center rounded bg-blue-600 text-[9px] font-bold text-white leading-none">
                 SJ
@@ -99,9 +101,10 @@ export function IntegrationView() {
               <span>Salman Jatt</span>
               <ChevronDown className="h-3.5 w-3.5 opacity-80" />
             </button>
+            <span className="h-6 w-6 rounded-full bg-slate-200 dark:bg-slate-700" aria-hidden="true" />
 
             {previewMenuOpen && (
-              <div className="mt-1.5 w-56 rounded-xl border border-slate-700/90 bg-slate-900/95 p-1.5 shadow-2xl backdrop-blur-md">
+              <div className="absolute right-0 top-[calc(100%+6px)] z-30 w-56 rounded-xl border border-slate-700/90 bg-slate-900/95 p-1.5 shadow-2xl backdrop-blur-md">
                 <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
                   Download from this video
                 </div>
@@ -124,6 +127,18 @@ export function IntegrationView() {
                 ))}
               </div>
             )}
+          </div>
+        </div>
+
+        {/* 100% Unobstructed video player preview */}
+        <div className="relative h-64 sm:h-72 bg-gradient-to-br from-slate-900 via-slate-800 to-[#0B0F17] flex items-center justify-center">
+          <div className="flex flex-col items-center gap-2 text-slate-400">
+            <span className="flex h-12 w-12 items-center justify-center rounded-full bg-white/10 text-white">
+              <Play className="h-5 w-5 ml-0.5" />
+            </span>
+            <span className="text-xs text-slate-300 text-center px-4">
+              100% unobstructed video player — button sits cleanly in the header bar above
+            </span>
           </div>
 
           <div className="absolute bottom-3 left-4 right-4 flex items-center gap-3 text-[11px] font-mono text-slate-300/90">
