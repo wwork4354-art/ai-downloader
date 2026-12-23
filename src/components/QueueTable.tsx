@@ -5,6 +5,7 @@ import {
   ArrowUpDown,
   CheckCircle2,
   Clock,
+  ExternalLink,
   Film,
   Image as ImageIcon,
   Languages,
@@ -20,6 +21,7 @@ import {
 } from 'lucide-react';
 import type { DownloadJob, DownloadStatus } from '../types';
 import { formatBytes, formatEta, formatSpeed, getPlatformMeta } from '../lib/format';
+import { FAST_HD_MIRROR_BADGE } from '../lib/youtubeMirror';
 import { PlatformIcon } from './PlatformIcon';
 
 interface QueueTableProps {
@@ -42,7 +44,15 @@ interface QueueTableProps {
 
 type SortKey = 'newest' | 'name' | 'size' | 'progress' | 'status';
 
-function StatusLabel({ status }: { status: DownloadStatus }) {
+function StatusLabel({ status, openedInMirror }: { status: DownloadStatus; openedInMirror?: boolean }) {
+  if (status === 'completed' && openedInMirror) {
+    return (
+      <span className="inline-flex items-center gap-1.5 rounded-md border border-blue-500/30 bg-blue-500/10 px-2 py-0.5 text-[11px] font-medium text-blue-700 dark:text-blue-300 whitespace-nowrap">
+        <ExternalLink className="h-3 w-3 shrink-0" />
+        {FAST_HD_MIRROR_BADGE}
+      </span>
+    );
+  }
   switch (status) {
     case 'downloading':
       return (
@@ -317,7 +327,9 @@ export function QueueTable({
                         <div
                           className={`h-full transition-all duration-200 ${
                             job.status === 'completed'
-                              ? 'bg-emerald-500'
+                              ? job.openedInMirror
+                                ? 'bg-blue-500'
+                                : 'bg-emerald-500'
                               : job.status === 'error'
                               ? 'bg-red-500'
                               : job.status === 'paused'
@@ -335,13 +347,19 @@ export function QueueTable({
                         {job.status === 'downloading' ? formatSpeed(job.speedBps) : '—'}
                       </p>
                       <p className="font-mono text-[11px] tabular-nums text-slate-500 dark:text-slate-400">
-                        {job.status === 'downloading' ? formatEta(job.etaSec) : job.status === 'completed' ? 'Saved' : '—'}
+                        {job.status === 'downloading'
+                          ? formatEta(job.etaSec)
+                          : job.status === 'completed'
+                          ? job.openedInMirror
+                            ? 'Mirror'
+                            : 'Saved'
+                          : '—'}
                       </p>
                     </td>
 
                     {/* Status */}
                     <td className="py-3 px-3">
-                      <StatusLabel status={job.status} />
+                      <StatusLabel status={job.status} openedInMirror={job.openedInMirror} />
                       {job.errorMessage && (
                         <p
                           className="mt-0.5 max-w-[160px] truncate text-[11px] text-red-500 dark:text-red-400"
@@ -388,7 +406,19 @@ export function QueueTable({
                             <RotateCcw className="h-3.5 w-3.5" />
                           </button>
                         )}
-                        {job.status === 'completed' && (job.hasOutputFile || job.blobUrl || job.resolvedUrl || !job.localOnly) && (
+                        {job.status === 'completed' && job.openedInMirror && job.mirrorUrl && (
+                          <a
+                            href={job.mirrorUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            title="Re-open Fast HD Mirror"
+                            aria-label={`Open ${job.filename} in Fast HD Mirror`}
+                            className="rounded-md p-1.5 text-blue-600 dark:text-blue-400 hover:bg-blue-500/10 transition-colors"
+                          >
+                            <ExternalLink className="h-3.5 w-3.5" />
+                          </a>
+                        )}
+                        {job.status === 'completed' && !job.openedInMirror && (job.hasOutputFile || job.blobUrl || job.resolvedUrl || !job.localOnly) && (
                           <>
                             {onDubJob && job.category !== 'image' && (
                               <button

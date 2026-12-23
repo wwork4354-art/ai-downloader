@@ -6,6 +6,7 @@ import {
   ChevronUp,
   Copy,
   Download,
+  ExternalLink,
   Film,
   Image as ImageIcon,
   Languages,
@@ -19,6 +20,7 @@ import {
 import type { FormatOption, MediaCategory, ProbeResult } from '../types';
 import { formatBytes, formatDuration, getPlatformMeta, thumbProxyUrl } from '../lib/format';
 import { fetchDirectStreamAndSave } from '../lib/saveFile';
+import { isYouTubeUrl, openFastHdMirror, type MirrorProvider } from '../lib/youtubeMirror';
 import { PlatformIcon } from './PlatformIcon';
 
 interface ProbePanelProps {
@@ -30,6 +32,7 @@ interface ProbePanelProps {
   onClose: () => void;
   onOpenDub?: (url: string) => void;
   onOpenSettings?: () => void;
+  onOpenMirror?: (url: string, provider?: MirrorProvider) => void;
   onStartDownload: (payload: {
     url: string;
     resolvedUrl: string | null;
@@ -59,6 +62,7 @@ export function ProbePanel({
   onClose,
   onOpenDub,
   onOpenSettings,
+  onOpenMirror,
   onStartDownload,
 }: ProbePanelProps) {
   const [selectedCategory, setSelectedCategory] = useState<MediaCategory>(
@@ -279,9 +283,21 @@ function formatHeightRank(fmt: FormatOption): number {
           { id: 'image', label: 'Image', icon: ImageIcon },
         ];
 
-  const isYouTube = probe.platform === 'youtube';
+  const isYouTube = isYouTubeUrl(probe.url, probe.platform);
+  const triggerMirror = (provider: MirrorProvider = 'savefrom') => {
+    if (onOpenMirror) {
+      onOpenMirror(probe.url, provider);
+    } else {
+      openFastHdMirror(probe.url, provider);
+    }
+  };
+  const needsYouTubeMirrorHint =
+    isYouTube &&
+    (selectedCategory === 'video' || selectedCategory === 'audio') &&
+    (!activeFormat?.sourceUrl ||
+      (!activeFormat?.directMatch && (activeFormat?.id === '2160p' || activeFormat?.id === '1080p')));
   const needsToolWarning =
-    activeFormat?.needsTool && !ytdlpAvailable && !activeFormat.sourceUrl;
+    !isYouTube && activeFormat?.needsTool && !ytdlpAvailable && !activeFormat.sourceUrl;
 
   return (
     <section className="animate-subtle-rise rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] overflow-hidden">
@@ -512,17 +528,46 @@ function formatHeightRank(fmt: FormatOption): number {
             })}
           </div>
 
-          {/* Honest in-app notice when a direct stream is blocked (never opens external websites) */}
-          {(needsToolWarning || (probe.note && !probe.canDownloadDirectly) || directSaveError) && (
+          {/* Clean 1-click Fast HD Mirror bar for YouTube 1080p / 4K / blocked browser streams */}
+          {isYouTube && (needsYouTubeMirrorHint || !probe.canDownloadDirectly) && (
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-lg border border-blue-500/30 bg-blue-500/8 px-3.5 py-2.5 text-xs text-blue-800 dark:text-blue-200">
+              <div className="flex items-start gap-2 min-w-0">
+                <ExternalLink className="h-4 w-4 shrink-0 mt-0.5 text-blue-600 dark:text-blue-400" />
+                <span className="leading-relaxed">
+                  {activeFormat?.id === '2160p' || activeFormat?.id === '1080p'
+                    ? 'YouTube Full HD 1080p & 4K opens immediately in Fast HD Mirror (SaveFrom / Cobalt) for 1-click download.'
+                    : 'Click Start Download or open Fast HD Mirror below for instant YouTube download.'}
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => triggerMirror('savefrom')}
+                  className="inline-flex items-center gap-1 rounded-md bg-blue-600 px-2.5 py-1.5 text-[11px] font-medium text-white hover:bg-blue-700 transition-colors whitespace-nowrap"
+                >
+                  <ExternalLink className="h-3 w-3" />
+                  <span>Fast HD Mirror</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => triggerMirror('cobalt')}
+                  className="inline-flex items-center gap-1 rounded-md border border-blue-500/35 bg-white/80 dark:bg-slate-900/60 px-2.5 py-1.5 text-[11px] font-medium text-blue-800 dark:text-blue-200 hover:bg-white dark:hover:bg-slate-900 transition-colors whitespace-nowrap"
+                >
+                  <span>Cobalt</span>
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Non-YouTube notice when a direct stream is unavailable */}
+          {!isYouTube && (needsToolWarning || (probe.note && !probe.canDownloadDirectly) || directSaveError) && (
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-lg border border-amber-500/30 bg-amber-500/8 px-3.5 py-2.5 text-xs text-amber-800 dark:text-amber-200">
               <div className="flex items-start gap-2 min-w-0">
                 <AlertCircle className="h-4 w-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
                 <span className="leading-relaxed">
                   {directSaveError ||
-                    (isYouTube
-                      ? 'No direct YouTube stream was returned from this server. Add your own Cobalt API URL in Settings to download 1080p/4K right inside Salman Jatt — no external website will open.'
-                      : probe.note ||
-                        `${probe.platformName} direct stream could not be extracted. Switch to Image above for the cover thumbnail, or add a personal Cobalt API URL in Settings.`)}
+                    probe.note ||
+                    `${probe.platformName} direct stream could not be extracted. Switch to Image above for the cover thumbnail, or add a personal Cobalt API URL in Settings.`}
                 </span>
               </div>
               <div className="flex items-center gap-1.5 shrink-0">
@@ -536,7 +581,7 @@ function formatHeightRank(fmt: FormatOption): number {
                     <span>Open Settings</span>
                   </button>
                 )}
-                {needsToolWarning && !isYouTube && (
+                {needsToolWarning && (
                   <button
                     type="button"
                     onClick={handleCopyInstall}
@@ -580,9 +625,13 @@ function formatHeightRank(fmt: FormatOption): number {
                       const outName = `${(filename.trim() || probe.title).replace(/\.[a-z0-9]{2,5}$/i, '')}.${activeFormat.container || 'mp4'}`;
                       await fetchDirectStreamAndSave(directStreamUrl, outName);
                     } catch (err: any) {
-                      setDirectSaveError(
-                        err?.message || 'Could not download a valid playable stream directly in the browser.'
-                      );
+                      if (isYouTube && activeFormat.category !== 'image') {
+                        triggerMirror('savefrom');
+                      } else {
+                        setDirectSaveError(
+                          err?.message || 'Could not save this stream directly. Try another quality.'
+                        );
+                      }
                     } finally {
                       setDirectSaving(false);
                     }

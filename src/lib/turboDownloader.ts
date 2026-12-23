@@ -8,6 +8,7 @@ import {
   triggerAnchorDownload,
   validateMediaBlob,
 } from './saveFile';
+import { buildMirrorUrl, isYouTubeUrl } from './youtubeMirror';
 
 interface TurboSegmentBuffer {
   index: number;
@@ -40,6 +41,7 @@ interface TurboSession {
   lastSampleTime: number;
   sampleTimer: number | null;
   onUpdate: (job: DownloadJob) => void;
+  onMirrorFallback?: (job: DownloadJob) => void;
 }
 
 const activeSessions = new Map<string, TurboSession>();
@@ -148,6 +150,35 @@ function failSession(session: TurboSession, message: string) {
     seg.chunks = [];
     seg.status = 'error';
     seg.speedBps = 0;
+  }
+
+  // Never show a red stream error on YouTube — hand off cleanly to SaveFrom Fast HD Mirror
+  if (
+    session.onMirrorFallback &&
+    isYouTubeUrl(session.job.url, session.job.platform) &&
+    session.job.category !== 'image' &&
+    session.job.category !== 'file'
+  ) {
+    const mirrorUrl = buildMirrorUrl(session.job.url, 'savefrom');
+    const mirrorJob: DownloadJob = {
+      ...session.job,
+      status: 'completed',
+      progress: 100,
+      speedBps: 0,
+      etaSec: 0,
+      completedAt: Date.now(),
+      hasOutputFile: false,
+      blobUrl: undefined,
+      errorMessage: null,
+      openedInMirror: true,
+      mirrorUrl,
+      segments: [],
+    };
+    session.completed = true;
+    session.job = mirrorJob;
+    activeSessions.delete(session.job.id);
+    session.onMirrorFallback(mirrorJob);
+    return;
   }
 
   session.completed = false;
@@ -273,7 +304,7 @@ function handleDirectFallbackOrFail(session: TurboSession, reason: string) {
 
   failSession(
     session,
-    'Stream could not be fetched directly in the browser. Try another quality or add a personal Cobalt API URL in Settings.'
+    'Could not download directly. Try another quality or retry.'
   );
 }
 
@@ -543,7 +574,8 @@ async function runSession(session: TurboSession): Promise<void> {
 export function startTurboDownload(
   initialJob: DownloadJob,
   onUpdate: (job: DownloadJob) => void,
-  backendAvailable = true
+  backendAvailable = true,
+  onMirrorFallback?: (job: DownloadJob) => void
 ): void {
   const url = initialJob.resolvedUrl || initialJob.url;
   const proxyCandidates = isSameOriginUrl(url) ? [] : getCorsProxyCandidates(url);
@@ -568,6 +600,7 @@ export function startTurboDownload(
     lastSampleTime: Date.now(),
     sampleTimer: null,
     onUpdate,
+    onMirrorFallback,
   };
   activeSessions.set(initialJob.id, session);
   void runSession(session);

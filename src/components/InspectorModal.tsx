@@ -17,6 +17,7 @@ import {
   getPlatformMeta,
   isSafeExternalUrl,
 } from '../lib/format';
+import { FAST_HD_MIRROR_BADGE } from '../lib/youtubeMirror';
 import { PlatformIcon } from './PlatformIcon';
 
 interface InspectorModalProps {
@@ -109,7 +110,9 @@ export function InspectorModal({
               <span aria-hidden="true">·</span>
               <span className="font-mono tabular-nums">{job.formatLabel}</span>
               <span aria-hidden="true">·</span>
-              <span className="capitalize">{job.status}</span>
+              <span className="capitalize">
+                {job.openedInMirror ? FAST_HD_MIRROR_BADGE : job.status}
+              </span>
             </div>
             <h2 className="mt-1 font-display text-base font-semibold text-slate-900 dark:text-slate-100 truncate">
               {job.filename}
@@ -169,7 +172,9 @@ export function InspectorModal({
               <div
                 className={`h-full transition-all duration-200 ${
                   job.status === 'completed'
-                    ? 'bg-emerald-500'
+                    ? job.openedInMirror
+                      ? 'bg-blue-500'
+                      : 'bg-emerald-500'
                     : job.status === 'error'
                     ? 'bg-red-500'
                     : 'bg-blue-600'
@@ -254,8 +259,24 @@ export function InspectorModal({
           {/* Speed Graph */}
           <SpeedSparkline samples={job.speedHistory} />
 
-          {/* Error banner */}
-          {job.errorMessage && (
+          {/* Mirror or Error banner */}
+          {job.openedInMirror && (
+            <div className="flex items-center justify-between gap-3 rounded-lg border border-blue-500/30 bg-blue-500/8 px-3.5 py-2.5 text-xs text-blue-700 dark:text-blue-200">
+              <span>{FAST_HD_MIRROR_BADGE} — download continues in your new tab.</span>
+              {job.mirrorUrl && (
+                <a
+                  href={job.mirrorUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 font-medium text-blue-700 dark:text-blue-300 hover:underline shrink-0"
+                >
+                  <span>Open Again</span>
+                  <ExternalLink className="h-3 w-3" />
+                </a>
+              )}
+            </div>
+          )}
+          {job.errorMessage && !job.openedInMirror && (
             <div className="rounded-lg border border-red-500/30 bg-red-500/8 px-3.5 py-2.5 text-xs text-red-700 dark:text-red-300">
               {job.errorMessage}
             </div>
@@ -325,7 +346,18 @@ export function InspectorModal({
                 <span>Retry</span>
               </button>
             )}
-            {job.status === 'completed' && (job.hasOutputFile || job.blobUrl || job.resolvedUrl || !job.localOnly) && (
+            {job.status === 'completed' && job.openedInMirror && job.mirrorUrl && (
+              <a
+                href={job.mirrorUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-blue-700 transition-colors"
+              >
+                <ExternalLink className="h-3.5 w-3.5" />
+                <span>Open Fast HD Mirror</span>
+              </a>
+            )}
+            {job.status === 'completed' && !job.openedInMirror && (job.hasOutputFile || job.blobUrl || job.resolvedUrl || !job.localOnly) && (
               <>
                 {onDubJob && job.category !== 'image' && (
                   <button

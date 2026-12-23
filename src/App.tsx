@@ -41,6 +41,12 @@ import { useOnlineStatus } from './hooks/useOnlineStatus';
 import { isBackendUnavailable, safeReadJson } from './lib/http';
 import { extractMediaClient } from './lib/clientExtractor';
 import {
+  FAST_HD_MIRROR_BADGE,
+  isYouTubeUrl,
+  openFastHdMirror,
+  type MirrorProvider,
+} from './lib/youtubeMirror';
+import {
   cancelTurboDownload,
   getTurboBlobUrl,
   hasActiveTurboSession,
@@ -69,7 +75,7 @@ function loadLocalJobs(): DownloadJob[] {
     return parsed.map((j: DownloadJob) => {
       const staleError =
         typeof j.errorMessage === 'string' &&
-        /pc local engine|parallel fetch|cors blocked/i.test(j.errorMessage);
+        /pc local engine|parallel fetch|cors blocked|stream could not be fetched directly/i.test(j.errorMessage);
       return {
         ...j,
         blobUrl: undefined,
@@ -77,7 +83,7 @@ function loadLocalJobs(): DownloadJob[] {
         speedBps: 0,
         etaSec: j.status === 'completed' ? 0 : null,
         errorMessage: staleError
-          ? 'Stream could not be downloaded directly. Retry or add a personal Cobalt API URL in Settings.'
+          ? 'Could not download directly. Retry or open Fast HD Mirror.'
           : j.errorMessage,
       };
     });
@@ -187,6 +193,62 @@ export default function App() {
       });
   }, []);
 
+  const triggerFastHdMirror = (
+    url: string,
+    provider: MirrorProvider = 'savefrom',
+    jobMeta?: {
+      title?: string;
+      filename?: string;
+      category?: MediaCategory;
+      formatId?: string;
+      formatLabel?: string;
+      container?: string;
+      thumbnailUrl?: string | null;
+    }
+  ) => {
+    const mirrorUrl = openFastHdMirror(url, provider);
+    if (jobMeta) {
+      const now = Date.now();
+      const id = `local-${now}-${Math.random().toString(36).slice(2, 8)}`;
+      const mirrorJob: DownloadJob = {
+        id,
+        url,
+        resolvedUrl: null,
+        filename: jobMeta.filename || `${jobMeta.title || 'YouTube Video'}.mp4`,
+        title: jobMeta.title || 'YouTube Video',
+        platform: 'youtube',
+        category: jobMeta.category || 'video',
+        formatId: jobMeta.formatId || '1080p',
+        formatLabel: jobMeta.formatLabel || '1080p MP4',
+        container: jobMeta.container || 'mp4',
+        thumbnailUrl: jobMeta.thumbnailUrl || null,
+        status: 'completed',
+        totalBytes: 0,
+        downloadedBytes: 0,
+        progress: 100,
+        speedBps: 0,
+        etaSec: 0,
+        connections: 1,
+        resumable: false,
+        segments: [],
+        speedHistory: [],
+        createdAt: now,
+        updatedAt: now,
+        completedAt: now,
+        errorMessage: null,
+        engine: 'direct-http',
+        hasOutputFile: false,
+        localOnly: true,
+        openedInMirror: true,
+        mirrorUrl,
+      };
+      autoSavedJobIdsRef.current.add(id);
+      setLocalJobs((prev) => [mirrorJob, ...prev]);
+    }
+    showToast(FAST_HD_MIRROR_BADGE);
+    return mirrorUrl;
+  };
+
   // Live SSE updates for download queue (skipped when running on static hosting)
   useEffect(() => {
     if (!backendAvailable) return;
@@ -259,7 +321,18 @@ export default function App() {
       });
       showToast(`Saved to Downloads: ${job.filename}`);
     } catch (err: any) {
-      showToast(err?.message || 'Could not save file to device.', 'error');
+      if (isYouTubeUrl(job.url, job.platform) && job.category !== 'image' && job.category !== 'file') {
+        const mirrorUrl = triggerFastHdMirror(job.url, 'savefrom');
+        setLocalJobs((prev) =>
+          prev.map((j) =>
+            j.id === job.id
+              ? { ...j, status: 'completed', progress: 100, errorMessage: null, openedInMirror: true, mirrorUrl }
+              : j
+          )
+        );
+      } else {
+        showToast(err?.message || 'Could not save file to device.', 'error');
+      }
     } finally {
       setSavingJobId(null);
     }
@@ -399,13 +472,20 @@ export default function App() {
             directMatch: Boolean(pick.directMatch),
             startImmediately: true,
           });
+        } else if (resolvedProbe.platform === 'youtube') {
+          triggerFastHdMirror(resolvedProbe.url, 'savefrom', {
+            title: resolvedProbe.title,
+            filename: `${resolvedProbe.title.replace(/\.[a-z0-9]{2,5}$/i, '')}.${wantedCat === 'audio' ? 'mp3' : 'mp4'}`,
+            category: wantedCat === 'audio' ? 'audio' : 'video',
+            formatId: wantedQuality || '1080p',
+            formatLabel: wantedQuality === '2160p' ? '4K MP4' : wantedCat === 'audio' ? 'MP3 320k' : '1080p MP4',
+            container: wantedCat === 'audio' ? 'mp3' : 'mp4',
+            thumbnailUrl: resolvedProbe.thumbnailUrl,
+          });
+          setProbeResult(null);
+          setUrlInput('');
         } else {
-          showToast(
-            resolvedProbe.platform === 'youtube'
-              ? 'No direct YouTube stream returned. Add a Cobalt API URL in Settings — no external site opened.'
-              : `Loaded ${resolvedProbe.platformName} details. Select an available format or open Settings.`,
-            'info'
-          );
+          showToast(`Loaded ${resolvedProbe.platformName} details. Select an available format.`, 'info');
         }
       }
     } catch (err: any) {
@@ -503,6 +583,31 @@ export default function App() {
     directMatch?: boolean;
     startImmediately: boolean;
   }) => {
+    const isYouTubeMedia =
+      isYouTubeUrl(payload.url, payload.platform) &&
+      (payload.category === 'video' || payload.category === 'audio');
+    const isHighResUnmatchedYouTube =
+      isYouTubeMedia &&
+      !capabilities?.ytdlpAvailable &&
+      !payload.directMatch &&
+      (payload.formatId === '2160p' || payload.formatId === '1080p');
+
+    // Never show red stream errors on YouTube 1080p/4K or missing direct stream URLs
+    if (isYouTubeMedia && (!payload.resolvedUrl || isHighResUnmatchedYouTube)) {
+      triggerFastHdMirror(payload.url, 'savefrom', {
+        title: payload.title,
+        filename: payload.filename,
+        category: payload.category,
+        formatId: payload.formatId,
+        formatLabel: payload.formatLabel,
+        container: payload.container,
+        thumbnailUrl: payload.thumbnailUrl,
+      });
+      setProbeResult(null);
+      setUrlInput('');
+      return;
+    }
+
     const createLocalJob = () => {
       const now = Date.now();
       const id = `local-${now}-${Math.random().toString(36).slice(2, 8)}`;
@@ -535,7 +640,7 @@ export default function App() {
         completedAt: null,
         errorMessage: hasUrl
           ? null
-          : 'Could not extract a direct stream link. Try another link or add a personal Cobalt API URL in Settings.',
+          : 'Could not extract a direct stream link. Try another link or quality.',
         engine: 'direct-http',
         hasOutputFile: false,
         localOnly: true,
@@ -563,7 +668,17 @@ export default function App() {
               showToast(updated.errorMessage, 'error');
             }
           },
-          backendAvailable
+          backendAvailable,
+          (mirrorJob) => {
+            autoSavedJobIdsRef.current.add(mirrorJob.id);
+            const url = openFastHdMirror(mirrorJob.url, 'savefrom');
+            setLocalJobs((prev) =>
+              prev.map((j) =>
+                j.id === mirrorJob.id ? { ...mirrorJob, openedInMirror: true, mirrorUrl: url } : j
+              )
+            );
+            showToast(FAST_HD_MIRROR_BADGE);
+          }
         );
         showToast(`Starting Turbo download: ${payload.filename}`);
       } else if (hasUrl) {
@@ -591,6 +706,20 @@ export default function App() {
         return;
       }
       if (!parsed.isJson || !res.ok || !parsed.data?.job) {
+        if (isYouTubeMedia) {
+          triggerFastHdMirror(payload.url, 'savefrom', {
+            title: payload.title,
+            filename: payload.filename,
+            category: payload.category,
+            formatId: payload.formatId,
+            formatLabel: payload.formatLabel,
+            container: payload.container,
+            thumbnailUrl: payload.thumbnailUrl,
+          });
+          setProbeResult(null);
+          setUrlInput('');
+          return;
+        }
         throw new Error(parsed.data?.error || 'Could not start download.');
       }
       setProbeResult(null);
@@ -601,7 +730,21 @@ export default function App() {
           : `Added ${parsed.data.job.filename} to queue`
       );
     } catch (err: any) {
-      showToast(err?.message || 'Failed to add download.', 'error');
+      if (isYouTubeMedia) {
+        triggerFastHdMirror(payload.url, 'savefrom', {
+          title: payload.title,
+          filename: payload.filename,
+          category: payload.category,
+          formatId: payload.formatId,
+          formatLabel: payload.formatLabel,
+          container: payload.container,
+          thumbnailUrl: payload.thumbnailUrl,
+        });
+        setProbeResult(null);
+        setUrlInput('');
+      } else {
+        showToast(err?.message || 'Failed to add download.', 'error');
+      }
     }
   };
 
@@ -651,6 +794,19 @@ export default function App() {
           probed.formats.find((f) => f.category === options.category && f.sourceUrl) ||
           probed.formats.find((f) => f.sourceUrl);
         const resolvedUrl = matchFmt?.sourceUrl || (probed.isDirectMedia ? probed.url : null);
+        if (!resolvedUrl && isYouTubeUrl(u, probed.platform) && options.category !== 'image') {
+          triggerFastHdMirror(u, 'savefrom', {
+            title: probed.title,
+            filename: `${probed.title}.${matchFmt?.container || options.container}`,
+            category: matchFmt?.category || options.category,
+            formatId: matchFmt?.id || options.formatId,
+            formatLabel: matchFmt?.shortLabel || options.formatLabel,
+            container: matchFmt?.container || options.container,
+            thumbnailUrl: probed.thumbnailUrl,
+          });
+          added++;
+          continue;
+        }
         const now = Date.now();
         const localJob: DownloadJob = {
           id: `local-${now}-${Math.random().toString(36).slice(2, 8)}`,
@@ -697,7 +853,17 @@ export default function App() {
                 showToast(`Saved to Downloads: ${updated.filename}`);
               }
             },
-            backendAvailable
+            backendAvailable,
+            (mirrorJob) => {
+              autoSavedJobIdsRef.current.add(mirrorJob.id);
+              const url = openFastHdMirror(mirrorJob.url, 'savefrom');
+              setLocalJobs((prev) =>
+                prev.map((j) =>
+                  j.id === mirrorJob.id ? { ...mirrorJob, openedInMirror: true, mirrorUrl: url } : j
+                )
+              );
+              showToast(FAST_HD_MIRROR_BADGE);
+            }
           );
         }
       } catch {
@@ -738,7 +904,17 @@ export default function App() {
               (updated) => {
                 setLocalJobs((prev) => prev.map((j) => (j.id === updated.id ? updated : j)));
               },
-              backendAvailable
+              backendAvailable,
+              (mirrorJob) => {
+                autoSavedJobIdsRef.current.add(mirrorJob.id);
+                const url = openFastHdMirror(mirrorJob.url, 'savefrom');
+                setLocalJobs((prev) =>
+                  prev.map((j) =>
+                    j.id === mirrorJob.id ? { ...mirrorJob, openedInMirror: true, mirrorUrl: url } : j
+                  )
+                );
+                showToast(FAST_HD_MIRROR_BADGE);
+              }
             );
           }
         }
@@ -1068,6 +1244,17 @@ export default function App() {
                     setActiveView('dub');
                   }}
                   onOpenSettings={() => setActiveView('settings')}
+                  onOpenMirror={(targetUrl, provider) =>
+                    triggerFastHdMirror(targetUrl, provider, {
+                      title: probeResult.title,
+                      filename: probeResult.suggestedFilename,
+                      category: preferredCategory || probeResult.category,
+                      formatId: preferredQuality || '1080p',
+                      formatLabel: preferredQuality === '2160p' ? '4K MP4' : '1080p MP4',
+                      container: 'mp4',
+                      thumbnailUrl: probeResult.thumbnailUrl,
+                    })
+                  }
                   onStartDownload={handleStartDownload}
                 />
               )}

@@ -2276,8 +2276,8 @@ function buildContentScript(appOrigin) {
   }
 
   function positionOutsideVideo(video) {
-    if (IS_YOUTUBE && mountYouTubeHeaderBar()) {
-      return true;
+    if (IS_YOUTUBE) {
+      return mountYouTubeHeaderBar();
     }
     const rect = video.getBoundingClientRect();
     if (rect.width < 180 || rect.height < 110 || rect.bottom < 0 || rect.top > window.innerHeight) {

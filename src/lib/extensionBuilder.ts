@@ -394,9 +394,9 @@ function buildContentScript(appOrigin: string): string {
   }
 
   function positionOutsideVideo(video) {
-    // On YouTube, keep the button docked in the top header bar so the video stays 100% unobstructed
-    if (IS_YOUTUBE && mountYouTubeHeaderBar()) {
-      return true;
+    // On YouTube, strictly dock inside the header bar (#masthead #end) so the video stays 100% unobstructed
+    if (IS_YOUTUBE) {
+      return mountYouTubeHeaderBar();
     }
     const rect = video.getBoundingClientRect();
     if (rect.width < 180 || rect.height < 110 || rect.bottom < 0 || rect.top > window.innerHeight) {

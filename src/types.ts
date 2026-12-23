@@ -137,6 +137,8 @@ export interface DownloadJob {
   localOnly?: boolean;
   blobUrl?: string;
   mimeType?: string;
+  openedInMirror?: boolean;
+  mirrorUrl?: string;
 }
 
 export interface SystemCapabilities {
