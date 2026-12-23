@@ -1,4 +1,10 @@
 import JSZip from 'jszip';
+import {
+  HELPER_BASE_URL,
+  buildServerPy,
+  buildStartHelperBat,
+  buildStartHelperSh,
+} from './localHelperScripts';
 
 function normalizeOrigin(rawOrigin?: string): string {
   const candidate = rawOrigin || (typeof window !== 'undefined' ? window.location.origin : 'http://localhost:3000');
@@ -15,9 +21,11 @@ function normalizeOrigin(rawOrigin?: string): string {
 
 function buildContentScript(appOrigin: string): string {
   const safeOriginJson = JSON.stringify(appOrigin);
+  const safeHelperJson = JSON.stringify(HELPER_BASE_URL);
   return `(() => {
   'use strict';
   const APP_ORIGIN = ${safeOriginJson};
+  const HELPER_BASE = ${safeHelperJson};
   const WRAP_CLASS = 'sj-idm-wrap';
   const STYLE_ID = 'sj-idm-style';
 
@@ -87,9 +95,41 @@ function buildContentScript(appOrigin: string): string {
         letter-spacing: -0.02em;
         flex-shrink: 0;
       }
+      .\${WRAP_CLASS} .sj-status {
+        position: absolute;
+        top: calc(100% + 6px);
+        right: 0;
+        display: none;
+        align-items: center;
+        gap: 6px;
+        white-space: nowrap;
+        border-radius: 7px;
+        border: 1px solid rgba(51, 65, 85, 0.92);
+        background: rgba(15, 23, 42, 0.96);
+        color: #f8fafc;
+        font-size: 11px;
+        font-weight: 500;
+        padding: 6px 10px;
+        box-shadow: 0 10px 26px rgba(0, 0, 0, 0.48);
+        z-index: 2147483647;
+        pointer-events: none;
+      }
+      .\${WRAP_CLASS} .sj-status.show {
+        display: inline-flex;
+      }
+      .\${WRAP_CLASS} .sj-status .dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 9999px;
+        background: #22c55e;
+        flex-shrink: 0;
+      }
+      .\${WRAP_CLASS} .sj-status.warn .dot {
+        background: #f59e0b;
+      }
       .\${WRAP_CLASS} .sj-menu {
         margin-top: 6px;
-        min-width: 240px;
+        min-width: 244px;
         max-height: 75vh;
         overflow-y: auto;
         border-radius: 10px;
@@ -179,35 +219,29 @@ function buildContentScript(appOrigin: string): string {
 
   function resolveTargetUrl(video) {
     const host = location.hostname.toLowerCase();
-    // 1. YouTube: always use canonical page URL
     if (/youtube\\.com|youtu\\.be/i.test(host)) {
       return location.href;
     }
-    // 2. TikTok feed / profile -> exact video permalink
     if (/tiktok\\.com/i.test(host)) {
       const hit = video && findClosestLink(video, /\\/@[^/]+\\/video\\/\\d+/i);
       if (hit) return hit;
       if (/\\/video\\/\\d+/i.test(location.pathname)) return location.href;
     }
-    // 3. Instagram feed / reels -> exact post/reel permalink
     if (/instagram\\.com/i.test(host)) {
       const hit = video && findClosestLink(video, /\\/(reel|reels|p|tv)\\/[A-Za-z0-9_-]+/i);
       if (hit) return hit;
       if (/\\/(reel|reels|p|tv)\\//i.test(location.pathname)) return location.href;
     }
-    // 4. Facebook feed / watch / reels -> exact post/reel permalink
     if (/facebook\\.com|fb\\.watch/i.test(host)) {
       const hit = video && findClosestLink(video, /\\/(reel|videos|watch)\\/|story_fbid=/i);
       if (hit) return hit;
     }
-    // 5. X / Twitter -> tweet status permalink inside article
     if (/(twitter|x)\\.com/i.test(host)) {
       const article = video && video.closest ? video.closest('article') : null;
       const hit = article && findClosestLink(article, /\\/status\\/\\d+/i);
       if (hit) return hit;
       if (/\\/status\\/\\d+/i.test(location.pathname)) return location.href;
     }
-    // 6. Reddit -> post permalink
     if (/reddit\\.com/i.test(host)) {
       const post = video && video.closest ? video.closest('shreddit-post, article') : null;
       const attrLink = post && post.getAttribute && post.getAttribute('permalink');
@@ -217,12 +251,10 @@ function buildContentScript(appOrigin: string): string {
       const hit = post && findClosestLink(post, /\\/comments\\/[A-Za-z0-9]+/i);
       if (hit) return hit;
     }
-    // 7. LinkedIn -> post permalink
     if (/linkedin\\.com/i.test(host)) {
       const hit = video && findClosestLink(video, /\\/(posts|feed\\/update)\\//i);
       if (hit) return hit;
     }
-    // 8. Generic sites: direct non-blob <video> src if playable, else page URL
     const src = (video && (video.currentSrc || video.getAttribute('src'))) || '';
     if (/^https?:\\/\\//i.test(src) && !src.startsWith('blob:')) {
       return src;
@@ -230,12 +262,118 @@ function buildContentScript(appOrigin: string): string {
     return location.href;
   }
 
-  function openInSalmanJatt(url, mode, quality, lang, autostart) {
-    let target = APP_ORIGIN + '/?url=' + encodeURIComponent(url) + '&auto=1';
-    if (mode) target += '&mode=' + encodeURIComponent(mode);
-    if (quality) target += '&quality=' + encodeURIComponent(quality);
-    if (lang) target += '&lang=' + encodeURIComponent(lang);
-    if (autostart !== false && mode !== 'dub') target += '&autostart=1';
+  function cleanTitle() {
+    const raw = (document.title || 'Salman-Jatt-Video')
+      .replace(/^\\(\\d+\\)\\s*/, '')
+      .replace(/\\s*-\\s*YouTube$/i, '')
+      .replace(/[<>:"/\\\\|?*\\x00-\\x1f]+/g, ' ')
+      .replace(/\\s+/g, ' ')
+      .trim()
+      .slice(0, 100);
+    return raw || 'Salman-Jatt-Video';
+  }
+
+  function extractYouTubeId(urlStr) {
+    try {
+      const u = new URL(urlStr);
+      const host = u.hostname.toLowerCase().replace(/^www\\./, '').replace(/^m\\./, '');
+      if (host === 'youtu.be') {
+        const id = u.pathname.replace(/^\\//, '').split('/')[0];
+        return /^[a-zA-Z0-9_-]{11}$/.test(id) ? id : null;
+      }
+      if (host === 'youtube.com' || host === 'music.youtube.com') {
+        const v = u.searchParams.get('v');
+        if (v && /^[a-zA-Z0-9_-]{11}$/.test(v)) return v;
+        const m = u.pathname.match(/\\/(?:shorts|embed|live|v)\\/([a-zA-Z0-9_-]{11})/);
+        if (m) return m[1];
+      }
+    } catch {}
+    return null;
+  }
+
+  let statusEl = null;
+  let statusTimer = null;
+
+  function showStatus(text, isWarn) {
+    if (!statusEl) return;
+    if (statusTimer) clearTimeout(statusTimer);
+    statusEl.classList.toggle('warn', Boolean(isWarn));
+    const textNode = statusEl.querySelector('.msg');
+    if (textNode) textNode.textContent = text;
+    statusEl.classList.add('show');
+    statusTimer = setTimeout(() => {
+      if (statusEl) statusEl.classList.remove('show');
+    }, isWarn ? 4500 : 3200);
+  }
+
+  function hiddenDownloadLink(href, filename) {
+    const a = document.createElement('a');
+    a.href = href;
+    if (filename) a.download = filename;
+    a.style.display = 'none';
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => a.remove(), 1500);
+  }
+
+  function triggerSilentDownload(url, mode, quality, label) {
+    const title = cleanTitle();
+    if (mode === 'image') {
+      const ytId = extractYouTubeId(url);
+      const imgUrl = ytId ? 'https://i.ytimg.com/vi/' + ytId + '/maxresdefault.jpg' : url;
+      if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.sendMessage) {
+        chrome.runtime.sendMessage(
+          { type: 'SJ_SILENT_DOWNLOAD', url: imgUrl, mode: 'image', quality: quality || 'image_orig', title },
+          (res) => {
+            if (res && res.ok) showStatus('Saving thumbnail to Downloads…', false);
+            else showStatus('Could not save thumbnail', true);
+          }
+        );
+      } else {
+        hiddenDownloadLink(imgUrl, title + '.jpg');
+        showStatus('Saving thumbnail to Downloads…', false);
+      }
+      return;
+    }
+
+    if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.sendMessage) {
+      showStatus('Starting silent download (' + (label || quality) + ')…', false);
+      chrome.runtime.sendMessage(
+        { type: 'SJ_SILENT_DOWNLOAD', url, mode, quality, title },
+        (res) => {
+          if (chrome.runtime.lastError) {
+            showStatus('Reload extension & run start-salman-jatt-pc.bat', true);
+            return;
+          }
+          if (res && res.ok) {
+            showStatus('Downloading ' + (label || quality) + ' → Downloads folder', false);
+          } else if (res && res.via === 'helper-offline') {
+            showStatus('Start start-salman-jatt-pc.bat for silent IDM download', true);
+          } else {
+            showStatus((res && res.message) || 'Download could not start', true);
+          }
+        }
+      );
+      return;
+    }
+
+    // Userscript / non-extension fallback: hidden link directly to local helper (zero extra tab)
+    const helperUrl =
+      HELPER_BASE +
+      '/download?url=' + encodeURIComponent(url) +
+      '&mode=' + encodeURIComponent(mode || 'video') +
+      '&quality=' + encodeURIComponent(quality || '1080p') +
+      '&title=' + encodeURIComponent(title);
+    hiddenDownloadLink(helperUrl, title + (mode === 'audio' ? '.mp3' : '.mp4'));
+    showStatus('Downloading ' + (label || quality) + ' → Downloads folder', false);
+  }
+
+  function openDubStudio(url, lang) {
+    const target =
+      APP_ORIGIN +
+      '/?url=' + encodeURIComponent(url) +
+      '&auto=1&mode=dub' +
+      (lang ? '&lang=' + encodeURIComponent(lang) : '');
     window.open(target, '_blank', 'noopener,noreferrer');
   }
 
@@ -245,7 +383,7 @@ function buildContentScript(appOrigin: string): string {
 
   const MENU_GROUPS = [
     {
-      title: 'Video Quality',
+      title: 'Silent Video Download',
       items: [
         { label: '4K', meta: '2160p MP4', mode: 'video', quality: '2160p' },
         { label: 'Full HD', meta: '1080p MP4', mode: 'video', quality: '1080p' },
@@ -257,7 +395,7 @@ function buildContentScript(appOrigin: string): string {
       ],
     },
     {
-      title: 'Audio Quality',
+      title: 'Silent Audio Download',
       items: [
         { label: 'High Audio', meta: '320kbps MP3', mode: 'audio', quality: 'audio_320' },
         { label: 'Standard Audio', meta: '128kbps MP3', mode: 'audio', quality: 'audio_128' },
@@ -266,8 +404,8 @@ function buildContentScript(appOrigin: string): string {
     {
       title: 'More',
       items: [
-        { label: 'Cover Thumbnail', meta: 'Image', mode: 'image', quality: 'image_orig' },
-        { label: 'Listen in English', meta: 'Dub Audio', mode: 'dub', quality: '', lang: 'en-US' },
+        { label: 'Cover Thumbnail', meta: 'JPG', mode: 'image', quality: 'image_orig' },
+        { label: 'Listen in English', meta: 'Dub Studio', mode: 'dub', quality: '', lang: 'en-US' },
         { label: 'Listen in Any Language', meta: '18+ Langs', mode: 'dub', quality: '', lang: 'ur-PK' },
       ],
     },
@@ -306,6 +444,15 @@ function buildContentScript(appOrigin: string): string {
     bar.appendChild(label);
     bar.appendChild(chevron);
 
+    statusEl = document.createElement('div');
+    statusEl.className = 'sj-status';
+    const dotEl = document.createElement('span');
+    dotEl.className = 'dot';
+    const msgEl = document.createElement('span');
+    msgEl.className = 'msg';
+    statusEl.appendChild(dotEl);
+    statusEl.appendChild(msgEl);
+
     const menu = document.createElement('div');
     menu.className = 'sj-menu';
 
@@ -336,7 +483,11 @@ function buildContentScript(appOrigin: string): string {
           e.stopPropagation();
           const url = activeVideo ? resolveTargetUrl(activeVideo) : location.href;
           wrap.classList.remove('open');
-          openInSalmanJatt(url, opt.mode, opt.quality, opt.lang);
+          if (opt.mode === 'dub') {
+            openDubStudio(url, opt.lang);
+          } else {
+            triggerSilentDownload(url, opt.mode, opt.quality, opt.meta);
+          }
         });
         menu.appendChild(item);
       }
@@ -367,6 +518,7 @@ function buildContentScript(appOrigin: string): string {
 
     wrap.appendChild(bar);
     wrap.appendChild(menu);
+    wrap.appendChild(statusEl);
     document.body.appendChild(wrap);
     return wrap;
   }
@@ -409,7 +561,6 @@ function buildContentScript(appOrigin: string): string {
     }
     const barHeight = 36;
     const gap = 8;
-    // Place cleanly ABOVE the video player frame; if no space above, place below the frame outside the video
     let top;
     if (rect.top >= barHeight + gap + 4) {
       top = rect.top - barHeight - gap;
@@ -491,7 +642,7 @@ function buildContentScript(appOrigin: string): string {
     }
   }, { passive: true });
 
-  // IDM-style automatic file, game & app link interception
+  // IDM-style silent file, game & app link interception via chrome.downloads.download()
   const DOWNLOAD_EXT_RE = /\\.(exe|msi|apk|xapk|zip|rar|7z|iso|dmg|pkg|deb|rpm|appimage|tar|gz|bz2|xz|bin|img|pdf|docx?|xlsx?|pptx?|epub|torrent|mp4|mkv|webm|mov|avi|mp3|m4a|flac|wav)$/i;
   let autoGrabFiles = true;
 
@@ -532,7 +683,7 @@ function buildContentScript(appOrigin: string): string {
 
     e.preventDefault();
     e.stopPropagation();
-    openInSalmanJatt(absUrl.toString(), 'file', 'file_orig');
+    triggerSilentDownload(absUrl.toString(), 'file', 'file_orig', 'File');
   }, true);
 })();
 `;
@@ -540,52 +691,144 @@ function buildContentScript(appOrigin: string): string {
 
 function buildBackgroundJs(appOrigin: string): string {
   return `const APP_ORIGIN = ${JSON.stringify(appOrigin)};
+const HELPER_BASE = ${JSON.stringify(HELPER_BASE_URL)};
+const DIRECT_FILE_RE = /\\.(mp4|mkv|webm|mov|avi|mp3|m4a|flac|wav|ogg|jpg|jpeg|png|webp|gif|exe|msi|apk|xapk|zip|rar|7z|iso|dmg|pkg|deb|rpm|pdf|docx?|xlsx?|pptx?|epub|torrent)(\\?|$)/i;
+
+function sanitizeName(raw, fallback) {
+  const cleaned = String(raw || '')
+    .replace(/[<>:"/\\\\|?*\\x00-\\x1f]+/g, ' ')
+    .replace(/\\s+/g, ' ')
+    .trim()
+    .replace(/\\.+$/, '')
+    .slice(0, 120);
+  return cleaned || fallback || 'Salman-Jatt-Media';
+}
+
+function isHelperOnline(timeoutMs = 2000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  return fetch(HELPER_BASE + '/health', { method: 'GET', signal: controller.signal, cache: 'no-store' })
+    .then((res) => res.ok)
+    .catch(() => false)
+    .finally(() => clearTimeout(timer));
+}
+
+function startChromeDownload(url, filename) {
+  return new Promise((resolve) => {
+    const opts = {
+      url,
+      conflictAction: 'uniquify',
+      saveAs: false,
+    };
+    if (filename) opts.filename = filename;
+    chrome.downloads.download(opts, (downloadId) => {
+      if (chrome.runtime.lastError || typeof downloadId !== 'number') {
+        resolve({
+          ok: false,
+          via: 'chrome-downloads',
+          message: (chrome.runtime.lastError && chrome.runtime.lastError.message) || 'Download blocked by browser.',
+        });
+      } else {
+        resolve({ ok: true, via: 'helper', downloadId });
+      }
+    });
+  });
+}
+
+async function handleSilentDownload(msg) {
+  const rawUrl = String((msg && msg.url) || '').trim();
+  const mode = String((msg && msg.mode) || 'video').trim().toLowerCase();
+  const quality = String((msg && msg.quality) || '1080p').trim().toLowerCase();
+  const title = sanitizeName(msg && msg.title, 'Salman-Jatt-Media');
+
+  if (!/^https?:\\/\\//i.test(rawUrl)) {
+    return { ok: false, via: 'validation', message: 'Invalid URL' };
+  }
+
+  // Direct images, direct video/audio URLs & binary files download immediately via chrome.downloads.download()
+  if (mode === 'image' || mode === 'file' || DIRECT_FILE_RE.test(rawUrl)) {
+    let ext = mode === 'image' ? 'jpg' : '';
+    if (!ext) {
+      try {
+        const m = new URL(rawUrl).pathname.match(/\\.([a-z0-9]{2,6})$/i);
+        if (m) ext = m[1].toLowerCase();
+      } catch {}
+    }
+    const fname = ext ? title + '.' + ext : undefined;
+    return startChromeDownload(rawUrl, fname);
+  }
+
+  // Social / YouTube streams: route 100% silently through local PC helper (127.0.0.1:8765)
+  const online = await isHelperOnline(2000);
+  if (!online) {
+    return {
+      ok: false,
+      via: 'helper-offline',
+      message: 'Start start-salman-jatt-pc.bat (127.0.0.1:8765) for silent IDM downloads.',
+    };
+  }
+
+  const helperUrl =
+    HELPER_BASE +
+    '/download?url=' + encodeURIComponent(rawUrl) +
+    '&mode=' + encodeURIComponent(mode) +
+    '&quality=' + encodeURIComponent(quality) +
+    '&title=' + encodeURIComponent(title);
+
+  return startChromeDownload(helperUrl, undefined);
+}
+
+chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+  if (!msg || msg.type !== 'SJ_SILENT_DOWNLOAD') return false;
+  handleSilentDownload(msg).then(sendResponse);
+  return true;
+});
 
 chrome.runtime.onInstalled.addListener(() => {
-  chrome.contextMenus.create({
-    id: 'salman-jatt-video',
-    title: 'Download with Salman Jatt (4K / MP4)',
-    contexts: ['page', 'link', 'video', 'audio', 'image'],
-  });
-  chrome.contextMenus.create({
-    id: 'salman-jatt-audio',
-    title: 'Download Song / Audio (MP3 320k)',
-    contexts: ['page', 'link', 'video', 'audio'],
-  });
-  chrome.contextMenus.create({
-    id: 'salman-jatt-file',
-    title: 'Download File / Game / App with Salman Jatt',
-    contexts: ['link'],
-  });
-  chrome.contextMenus.create({
-    id: 'salman-jatt-dub',
-    title: 'Listen in English / Any Language (Salman Jatt)',
-    contexts: ['page', 'link', 'video', 'audio'],
+  chrome.contextMenus.removeAll(() => {
+    chrome.contextMenus.create({
+      id: 'salman-jatt-video',
+      title: 'Download with Salman Jatt (1080p MP4 — Silent)',
+      contexts: ['page', 'link', 'video', 'audio', 'image'],
+    });
+    chrome.contextMenus.create({
+      id: 'salman-jatt-audio',
+      title: 'Download Audio (MP3 320k — Silent)',
+      contexts: ['page', 'link', 'video', 'audio'],
+    });
+    chrome.contextMenus.create({
+      id: 'salman-jatt-file',
+      title: 'Download File / App with Salman Jatt',
+      contexts: ['link'],
+    });
+    chrome.contextMenus.create({
+      id: 'salman-jatt-dub',
+      title: 'Listen in English / Any Language (Salman Jatt)',
+      contexts: ['page', 'link', 'video', 'audio'],
+    });
   });
 });
 
 chrome.contextMenus.onClicked.addListener((info, tab) => {
   const raw = info.srcUrl || info.linkUrl || info.pageUrl || (tab && tab.url) || '';
   if (!/^https?:\\/\\//i.test(raw)) return;
-  if (info.menuItemId === 'salman-jatt-file') {
-    chrome.tabs.create({
-      url: APP_ORIGIN + '/?url=' + encodeURIComponent(raw) + '&mode=file&auto=1',
-    });
-    return;
-  }
   if (info.menuItemId === 'salman-jatt-dub') {
     chrome.tabs.create({
       url: APP_ORIGIN + '/?url=' + encodeURIComponent(raw) + '&mode=dub&lang=en-US&auto=1',
     });
     return;
   }
+  const title = (tab && tab.title) || 'Salman-Jatt-Media';
+  if (info.menuItemId === 'salman-jatt-file') {
+    void handleSilentDownload({ url: raw, mode: 'file', quality: 'file_orig', title });
+    return;
+  }
   const isAudio = info.menuItemId === 'salman-jatt-audio';
-  chrome.tabs.create({
-    url:
-      APP_ORIGIN +
-      '/?url=' + encodeURIComponent(raw) +
-      '&mode=' + (isAudio ? 'audio&quality=audio_320' : 'video&quality=2160p') +
-      '&auto=1',
+  void handleSilentDownload({
+    url: raw,
+    mode: isAudio ? 'audio' : 'video',
+    quality: isAudio ? 'audio_320' : '1080p',
+    title,
   });
 });
 `;
@@ -600,7 +843,7 @@ function buildPopupHtml(): string {
   <style>
     body {
       margin: 0;
-      width: 280px;
+      width: 290px;
       padding: 16px;
       background: #0b0f17;
       color: #f8fafc;
@@ -611,7 +854,7 @@ function buildPopupHtml(): string {
       align-items: center;
       gap: 8px;
       font-size: 15px;
-      margin: 0 0 4px;
+      margin: 0 0 6px;
     }
     .badge {
       display: inline-flex;
@@ -625,7 +868,27 @@ function buildPopupHtml(): string {
       font-size: 11px;
       font-weight: 800;
     }
-    p { font-size: 12px; color: #94a3b8; margin: 0 0 12px; line-height: 1.4; }
+    .helper-bar {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11px;
+      padding: 6px 8px;
+      border-radius: 6px;
+      background: #111827;
+      border: 1px solid #1f2937;
+      color: #cbd5e1;
+      margin-bottom: 10px;
+    }
+    .helper-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 9999px;
+      background: #64748b;
+      flex-shrink: 0;
+    }
+    .helper-dot.online { background: #22c55e; }
+    .helper-dot.offline { background: #f59e0b; }
     .url {
       font-family: ui-monospace, monospace;
       font-size: 11px;
@@ -635,9 +898,9 @@ function buildPopupHtml(): string {
       border-radius: 6px;
       padding: 8px;
       word-break: break-all;
-      max-height: 52px;
+      max-height: 46px;
       overflow: hidden;
-      margin-bottom: 12px;
+      margin-bottom: 10px;
     }
     .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
     button {
@@ -655,11 +918,29 @@ function buildPopupHtml(): string {
     button.secondary:hover:not(:disabled) { background: #334155; }
     button.accent { background: #111827; color: #93c5fd; border: 1px solid #2563eb; grid-column: span 2; }
     button.accent:hover:not(:disabled) { background: #1e3a8a; color: #fff; }
+    .feedback {
+      display: none;
+      margin-top: 8px;
+      font-size: 11px;
+      padding: 6px 8px;
+      border-radius: 6px;
+      background: rgba(34, 197, 94, 0.14);
+      border: 1px solid rgba(34, 197, 94, 0.35);
+      color: #bbf7d0;
+    }
+    .feedback.warn {
+      background: rgba(245, 158, 11, 0.14);
+      border-color: rgba(245, 158, 11, 0.35);
+      color: #fde68a;
+    }
   </style>
 </head>
 <body>
   <h1><span class="badge">SJ</span>Salman Jatt</h1>
-  <p>Grab the playing song, movie, or translated audio from this tab.</p>
+  <div class="helper-bar">
+    <span id="helperDot" class="helper-dot"></span>
+    <span id="helperText">Checking local helper (127.0.0.1:8765)…</span>
+  </div>
   <div id="urlBox" class="url">Detecting current tab…</div>
   <select id="qualitySelect" style="width:100%;margin-bottom:8px;padding:7px 8px;border-radius:7px;border:1px solid #334155;background:#111827;color:#f1f5f9;font-size:12px;">
     <option value="video|2160p">4K (2160p MP4)</option>
@@ -673,12 +954,13 @@ function buildPopupHtml(): string {
     <option value="audio|audio_128">Standard Audio (128kbps MP3)</option>
   </select>
   <div class="grid">
-    <button id="btn4k" class="primary" type="button">Download Selected Quality</button>
+    <button id="btn4k" class="primary" type="button">Silent Download (No New Tab)</button>
     <button id="btnMp3" class="secondary" type="button">MP3 320k</button>
     <button id="btnMp3Low" class="secondary" type="button">MP3 128k</button>
     <button id="btnImg" class="secondary" type="button" style="grid-column: span 2;">Cover Thumbnail</button>
     <button id="btnDub" class="accent" type="button">Listen in English / Any Language</button>
   </div>
+  <div id="feedback" class="feedback"></div>
   <label style="display:flex;align-items:center;gap:8px;margin-top:12px;padding-top:10px;border-top:1px solid #1f2937;font-size:11px;color:#cbd5e1;cursor:pointer;">
     <input id="autoGrabToggle" type="checkbox" checked style="accent-color:#2563eb;" />
     <span>Auto-grab file links (.exe, .apk, .zip, .rar, .iso)</span>
@@ -691,7 +973,11 @@ function buildPopupHtml(): string {
 
 function buildPopupJs(appOrigin: string): string {
   return `const APP_ORIGIN = ${JSON.stringify(appOrigin)};
+const HELPER_BASE = ${JSON.stringify(HELPER_BASE_URL)};
 const urlBox = document.getElementById('urlBox');
+const helperDot = document.getElementById('helperDot');
+const helperText = document.getElementById('helperText');
+const feedback = document.getElementById('feedback');
 const btn4k = document.getElementById('btn4k');
 const btnMp3 = document.getElementById('btnMp3');
 const btnMp3Low = document.getElementById('btnMp3Low');
@@ -700,6 +986,28 @@ const btnDub = document.getElementById('btnDub');
 const qualitySelect = document.getElementById('qualitySelect');
 const autoGrabToggle = document.getElementById('autoGrabToggle');
 let currentUrl = '';
+let currentTitle = 'Salman-Jatt-Media';
+
+function showFeedback(text, isWarn) {
+  feedback.textContent = text;
+  feedback.className = 'feedback' + (isWarn ? ' warn' : '');
+  feedback.style.display = 'block';
+}
+
+fetch(HELPER_BASE + '/health', { cache: 'no-store' })
+  .then((r) => (r.ok ? r.json() : null))
+  .then((data) => {
+    if (data && data.ok) {
+      helperDot.className = 'helper-dot online';
+      helperText.textContent = 'Helper connected' + (data.ffmpeg ? ' (4K/1080p FFmpeg ready)' : ' (MP4 mode)');
+    } else {
+      throw new Error('offline');
+    }
+  })
+  .catch(() => {
+    helperDot.className = 'helper-dot offline';
+    helperText.textContent = 'Run start-salman-jatt-pc.bat for silent IDM';
+  });
 
 if (autoGrabToggle && chrome.storage && chrome.storage.local) {
   chrome.storage.local.get(['sjAutoGrabFiles'], (res) => {
@@ -710,22 +1018,32 @@ if (autoGrabToggle && chrome.storage && chrome.storage.local) {
   });
 }
 
-function send(mode, quality, lang) {
+function sendSilent(mode, quality) {
   if (!/^https?:\\/\\//i.test(currentUrl)) return;
-  let target =
-    APP_ORIGIN +
-    '/?url=' + encodeURIComponent(currentUrl) +
-    '&mode=' + encodeURIComponent(mode) +
-    '&auto=1';
-  if (quality) target += '&quality=' + encodeURIComponent(quality);
-  if (lang) target += '&lang=' + encodeURIComponent(lang);
-  if (mode !== 'dub') target += '&autostart=1';
-  chrome.tabs.create({ url: target });
+  showFeedback('Starting silent download to PC Downloads…', false);
+  chrome.runtime.sendMessage(
+    { type: 'SJ_SILENT_DOWNLOAD', url: currentUrl, mode, quality, title: currentTitle },
+    (res) => {
+      if (res && res.ok) {
+        showFeedback('Downloading directly to PC Downloads folder!', false);
+      } else {
+        showFeedback((res && res.message) || 'Start start-salman-jatt-pc.bat first.', true);
+      }
+    }
+  );
+}
+
+function openDub(lang) {
+  if (!/^https?:\\/\\//i.test(currentUrl)) return;
+  chrome.tabs.create({
+    url: APP_ORIGIN + '/?url=' + encodeURIComponent(currentUrl) + '&mode=dub&lang=' + encodeURIComponent(lang) + '&auto=1',
+  });
 }
 
 chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
   const tab = tabs && tabs[0];
   currentUrl = (tab && tab.url) || '';
+  currentTitle = ((tab && tab.title) || 'Salman-Jatt-Media').replace(/\\s*-\\s*YouTube$/i, '').trim();
   const valid = /^https?:\\/\\//i.test(currentUrl);
   urlBox.textContent = valid ? currentUrl : 'Open a YouTube, video, or song webpage first.';
   btn4k.disabled = !valid;
@@ -739,23 +1057,27 @@ chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
 btn4k.addEventListener('click', () => {
   const val = (qualitySelect && qualitySelect.value) || 'video|1080p';
   const [m, q] = val.split('|');
-  send(m || 'video', q || '1080p');
+  sendSilent(m || 'video', q || '1080p');
 });
-btnMp3.addEventListener('click', () => send('audio', 'audio_320'));
-if (btnMp3Low) btnMp3Low.addEventListener('click', () => send('audio', 'audio_128'));
-btnImg.addEventListener('click', () => send('image', 'image_orig'));
-btnDub.addEventListener('click', () => send('dub', '', 'en-US'));
+btnMp3.addEventListener('click', () => sendSilent('audio', 'audio_320'));
+if (btnMp3Low) btnMp3Low.addEventListener('click', () => sendSilent('audio', 'audio_128'));
+btnImg.addEventListener('click', () => sendSilent('image', 'image_orig'));
+btnDub.addEventListener('click', () => openDub('en-US'));
 `;
 }
 
 function buildManifestJson(hasIcon: boolean): string {
   const manifest: Record<string, unknown> = {
     manifest_version: 3,
-    name: 'Salman Jatt (SJ) — Video & Audio Downloader',
-    version: '1.6.0',
+    name: 'Salman Jatt (SJ) — Silent IDM Downloader',
+    version: '2.0.0',
     description:
-      'IDM-style 1-click downloader for YouTube, TikTok, Instagram, Facebook, X/Twitter, Reddit & LinkedIn. Unobstructed header bar + auto-start 4K/1080p MP4 & MP3.',
-    permissions: ['contextMenus', 'activeTab', 'scripting', 'storage'],
+      'Silent IDM-style 1-click downloader for YouTube, TikTok, Instagram, Facebook, X/Twitter, Reddit & LinkedIn. Header-docked button + direct background chrome.downloads MP4/MP3.',
+    permissions: ['downloads', 'contextMenus', 'activeTab', 'scripting', 'storage'],
+    host_permissions: [
+      `http://127.0.0.1:8765/*`,
+      `http://localhost:8765/*`,
+    ],
     background: {
       service_worker: 'background.js',
     },
@@ -806,88 +1128,36 @@ function triggerBlobDownload(blob: Blob, filename: string) {
 
 function buildReadme(appOrigin: string, isPcBundle: boolean): string {
   const header = isPcBundle
-    ? 'Salman Jatt (SJ) — Complete PC Setup & Browser Extension'
-    : 'Salman Jatt (SJ) — Browser Extension (Chrome / Edge / Brave / Opera)';
+    ? 'Salman Jatt (SJ) — Silent IDM PC Setup & Chrome Extension v2.0.0'
+    : 'Salman Jatt (SJ) — Silent IDM Chrome Extension v2.0.0';
   return `${header}
 ${'='.repeat(header.length)}
 
 Configured Salman Jatt App URL: ${appOrigin}
+Local Silent Helper URL: ${HELPER_BASE_URL}
 
-How to install the floating "SJ Salman Jatt" video button:
+HOW TO USE (100% SILENT — NO EXTRA TABS OR SAVEFROM):
 1. Extract this ZIP folder anywhere on your PC (right-click -> Extract All).
-2. Open your browser and go to:
-   - Chrome: chrome://extensions
-   - Edge:   edge://extensions
-   - Brave:  brave://extensions
-   - Opera:  opera://extensions
-3. Turn ON "Developer mode" (top right).
-4. Click "Load unpacked" and select THIS extracted folder (the folder containing manifest.json).
+2. Load the Chrome Extension:
+   - Open chrome://extensions (or edge://extensions / brave://extensions)
+   - Turn ON "Developer mode" (top right)
+   - Click "Load unpacked" and select THIS extracted folder (containing manifest.json)
+3. Start the Silent Local Helper (one time per PC session):
+   - Windows: Double-click start-salman-jatt-pc.bat (auto-installs yt-dlp, flask, flask-cors, imageio-ffmpeg)
+   - Mac / Linux: Run "bash start-salman-jatt-mac-linux.sh"
+4. Go to YouTube — click the "SJ Salman Jatt" button cleanly docked in the top header bar (#masthead #end)
+   and pick 4K, 1080p, 720p, 480p, 360p, or MP3.
+   Chrome immediately downloads the merged MP4/MP3 file straight into your PC Downloads folder
+   with ZERO new tabs, websites, or popups!
 ${
   isPcBundle
     ? `
-Optional PC Tools (for full 4K/1080p extraction from protected social links):
-- Windows: Double-click Install-Windows.bat
-- Mac / Linux: Run "bash Install-Mac-Linux.sh"
-- Quick launch: Double-click Open-Salman-Jatt.url
+Extra shortcut:
+- Open-Salman-Jatt.url -> Opens the web app
 `
     : ''
 }
-What the floating button gives you over YouTube & social videos:
-- 4K (2160p MP4)
-- Full HD (1080p MP4)
-- HD (720p MP4)
-- Standard (480p MP4)
-- Data Saver (360p MP4)
-- Low (240p MP4)
-- 144p MP4
-- High Audio (320kbps MP3)
-- Standard Audio (128kbps MP3)
-- Cover Thumbnail (Image)
-- Listen in English / Any Language (18+ dubbed audio languages)
-- Auto-intercepts downloadable files, games & apps (.exe, .msi, .apk, .zip, .rar, .7z, .iso, .dmg, .pdf)
-  Hold Ctrl/Cmd or Shift while clicking any link to bypass auto-interception.
-
 Designed, launched, and published by Salman Jatt.
-`;
-}
-
-function buildWindowsBat(appOrigin: string): string {
-  return `@echo off\r\nsetlocal\r\ntitle Salman Jatt (SJ) PC Setup\r\necho ============================================\r\necho   Salman Jatt (SJ) PC Setup (Windows)\r\necho ============================================\r\necho.\r\necho [1/3] Checking winget for yt-dlp and ffmpeg...\r\nwhere winget >nul 2>nul\r\nif %errorlevel%==0 (\r\n  echo Installing yt-dlp ^(4K/1080p/MP3 social extractor^)...\r\n  winget install -e --id yt-dlp.yt-dlp --accept-source-agreements --accept-package-agreements\r\n  echo Installing FFmpeg ^(media merger and converter^)...\r\n  winget install -e --id Gyan.FFmpeg --accept-source-agreements --accept-package-agreements\r\n) else (\r\n  echo winget not found. You can install yt-dlp manually with: pip install -U yt-dlp\r\n)\r\necho.\r\necho [2/3] Creating Salman Jatt Desktop shortcut...\r\nset "DESKTOP=%USERPROFILE%\\Desktop"\r\nset "URL_FILE=%DESKTOP%\\Salman-Jatt.url"\r\n> "%URL_FILE%" echo [InternetShortcut]\r\n>> "%URL_FILE%" echo URL=${appOrigin}\r\necho Created: %URL_FILE%\r\necho.\r\necho [3/3] Opening Salman Jatt in standalone app window...\r\nwhere msedge >nul 2>nul\r\nif %errorlevel%==0 (\r\n  start "" msedge --app=${appOrigin}\r\n) else (\r\n  start "" "${appOrigin}"\r\n)\r\necho.\r\necho Done! Open chrome://extensions ^(Developer mode ON -^> Load unpacked^)\r\necho and select this extracted folder to show the floating SJ Salman Jatt button.\r\npause\r\n`;
-}
-
-function buildMacLinuxSh(appOrigin: string): string {
-  return `#!/usr/bin/env bash
-set -euo pipefail
-
-APP_URL="${appOrigin}"
-
-echo "============================================"
-echo "  Salman Jatt (SJ) PC Setup (macOS / Linux)"
-echo "============================================"
-
-if [[ "$(uname -s)" == "Darwin" ]]; then
-  if command -v brew >/dev/null 2>&1; then
-    echo "Installing yt-dlp and ffmpeg via Homebrew..."
-    brew install yt-dlp ffmpeg || true
-  else
-    echo "Install Homebrew from https://brew.sh or run: pip3 install -U yt-dlp"
-  fi
-elif command -v apt-get >/dev/null 2>&1; then
-  echo "Installing ffmpeg and yt-dlp..."
-  sudo apt-get update -y && sudo apt-get install -y ffmpeg python3-pip || true
-  python3 -m pip install --user -U yt-dlp || true
-else
-  echo "Install yt-dlp with: pip3 install -U yt-dlp"
-fi
-
-if command -v open >/dev/null 2>&1; then
-  open "$APP_URL"
-elif command -v xdg-open >/dev/null 2>&1; then
-  xdg-open "$APP_URL" >/dev/null 2>&1 &
-fi
-
-echo "Setup complete! Open chrome://extensions (Developer mode ON -> Load unpacked)"
-echo "and select this extracted folder to enable the floating SJ Salman Jatt button."
 `;
 }
 
@@ -905,6 +1175,9 @@ export async function generateExtensionZipBlob(
   zip.file('content.js', buildContentScript(appOrigin));
   zip.file('popup.html', buildPopupHtml());
   zip.file('popup.js', buildPopupJs(appOrigin));
+  zip.file('server.py', buildServerPy());
+  zip.file('start-salman-jatt-pc.bat', buildStartHelperBat());
+  zip.file('start-salman-jatt-mac-linux.sh', buildStartHelperSh(), { unixPermissions: '755' });
   zip.file('README.txt', buildReadme(appOrigin, includePcScripts));
 
   if (hasIcon && iconBytes) {
@@ -912,8 +1185,6 @@ export async function generateExtensionZipBlob(
   }
 
   if (includePcScripts) {
-    zip.file('Install-Windows.bat', buildWindowsBat(appOrigin));
-    zip.file('Install-Mac-Linux.sh', buildMacLinuxSh(appOrigin), { unixPermissions: '755' });
     zip.file('Open-Salman-Jatt.url', `[InternetShortcut]\r\nURL=${appOrigin}\r\n`);
   }
 
@@ -938,10 +1209,10 @@ export async function downloadPcSetupZip(rawOrigin?: string): Promise<void> {
 export function downloadUserscript(rawOrigin?: string): void {
   const appOrigin = normalizeOrigin(rawOrigin);
   const script = `// ==UserScript==
-// @name         Salman Jatt (SJ) — IDM 1-Click Media Grabber
+// @name         Salman Jatt (SJ) — Silent IDM Media Grabber
 // @namespace    ${appOrigin}
-// @version      1.6.0
-// @description  1-click IDM download menu for YouTube, TikTok, Instagram, Facebook, X/Twitter, Reddit & LinkedIn with 4K/1080p MP4, MP3 & autostart.
+// @version      2.0.0
+// @description  Silent 1-click IDM download menu for YouTube & social sites using local helper (127.0.0.1:8765) with zero extra tabs.
 // @author       Salman Jatt
 // @match        *://*/*
 // @grant        none
