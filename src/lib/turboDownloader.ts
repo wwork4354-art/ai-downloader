@@ -411,10 +411,11 @@ async function runSession(session: TurboSession): Promise<void> {
         if (ct) mimeType = ct;
       }
     } catch {
-      // Try a tiny byte-range probe to detect Range support even when HEAD is blocked
+      // HEAD blocked or CORS-restricted: skip Range preflight on proxies and try a plain single GET stream first
+      supportsRanges = false;
       try {
         const rCtrl = new AbortController();
-        const rTimer = window.setTimeout(() => rCtrl.abort(), 5000);
+        const rTimer = window.setTimeout(() => rCtrl.abort(), 4500);
         const rRes = await fetch(session.url, {
           method: 'GET',
           headers: { Range: 'bytes=0-0' },
@@ -430,14 +431,17 @@ async function runSession(session: TurboSession): Promise<void> {
           }
           const ct = rRes.headers.get('content-type');
           if (ct) mimeType = ct;
-        } else if (!rRes.ok) {
-          handleDirectFallbackOrFail(session, `Probe status ${rRes.status}`);
-          return;
+          await rRes.body?.cancel().catch(() => {});
+        } else if (rRes.ok) {
+          const ct = rRes.headers.get('content-type');
+          if (ct) mimeType = ct;
+          const cl = rRes.headers.get('content-length');
+          if (cl && /^\d+$/.test(cl)) totalBytes = Number(cl);
+          await rRes.body?.cancel().catch(() => {});
         }
       } catch {
-        // Cross-origin fetch blocked -> retry via public CORS proxy fallback
-        handleDirectFallbackOrFail(session, 'Direct browser fetch blocked');
-        return;
+        // Preflighted Range header rejected — continue into plain single-stream GET (no custom headers)
+        supportsRanges = false;
       }
     }
 

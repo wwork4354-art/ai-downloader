@@ -65,14 +65,22 @@ function loadLocalJobs(): DownloadJob[] {
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-    // Clear expired blob URLs and mark previously active sessions as paused after page reload
-    return parsed.map((j: DownloadJob) => ({
-      ...j,
-      blobUrl: undefined,
-      status: j.status === 'downloading' || j.status === 'probing' ? 'paused' : j.status,
-      speedBps: 0,
-      etaSec: j.status === 'completed' ? 0 : null,
-    }));
+    // Clear expired blob URLs, mark previously active sessions as paused, and scrub obsolete error messages
+    return parsed.map((j: DownloadJob) => {
+      const staleError =
+        typeof j.errorMessage === 'string' &&
+        /pc local engine|parallel fetch|cors blocked/i.test(j.errorMessage);
+      return {
+        ...j,
+        blobUrl: undefined,
+        status: j.status === 'downloading' || j.status === 'probing' ? 'paused' : j.status,
+        speedBps: 0,
+        etaSec: j.status === 'completed' ? 0 : null,
+        errorMessage: staleError
+          ? 'Stream could not be downloaded directly. Retry or add a personal Cobalt API URL in Settings.'
+          : j.errorMessage,
+      };
+    });
   } catch {
     return [];
   }
@@ -345,9 +353,16 @@ export default function App() {
         }
       }
 
-      // Automatic client-side extraction fallback (works on Cloudflare Workers & static hosts)
-      if (!resolvedProbe) {
-        resolvedProbe = await extractMediaClient(target, settings.customCobaltUrl);
+      // Try client-side extraction from the user's own browser IP if backend failed OR only returned metadata
+      if (!resolvedProbe || !resolvedProbe.canDownloadDirectly) {
+        try {
+          const clientProbe = await extractMediaClient(target, settings.customCobaltUrl);
+          if (!resolvedProbe || clientProbe.canDownloadDirectly) {
+            resolvedProbe = clientProbe;
+          }
+        } catch (clientErr) {
+          if (!resolvedProbe) throw clientErr;
+        }
       }
       setProbeResult(resolvedProbe);
 
