@@ -793,6 +793,147 @@ async function startServer() {
     }
   });
 
+  // Built-in clean extractor API (GET/POST /api/extract) — Piped / Invidious / Cobalt / TikWM / FxTwitter / Reddit
+  const handleExtract = async (req: Request, res: Response) => {
+    try {
+      const url = String(req.body?.url || req.query?.url || '').trim();
+      const cobaltRaw = req.body?.cobaltUrl ?? req.query?.cobaltUrl;
+      const cobaltUrl = typeof cobaltRaw === 'string' && cobaltRaw.trim() ? cobaltRaw.trim() : undefined;
+      if (!url) {
+        return res.status(400).json({ ok: false, error: 'Please provide a media URL.' });
+      }
+      await validatePublicHttpUrl(url);
+      const result = await probeMediaUrl(url, cobaltUrl);
+      const safeTitle = sanitizeFilename(result.title || 'Salman-Jatt-Media');
+      const streams = result.formats
+        .filter((f) => Boolean(f.sourceUrl))
+        .map((f) => {
+          const ext = (f.container || 'mp4').toLowerCase().replace(/[^a-z0-9]/g, '') || 'mp4';
+          const outName = `${safeTitle}.${ext}`;
+          return {
+            id: f.id,
+            label: f.label,
+            shortLabel: f.shortLabel,
+            category: f.category,
+            container: ext,
+            resolution: f.resolution || null,
+            bitrate: f.bitrate || null,
+            sizeBytes: f.sizeBytes ?? null,
+            directMatch: Boolean(f.directMatch),
+            sourceUrl: f.sourceUrl,
+            audioUrl: f.audioUrl || null,
+            proxyDownloadUrl: `/api/proxy-download?url=${encodeURIComponent(f.sourceUrl!)}&filename=${encodeURIComponent(outName)}`,
+          };
+        });
+      return res.json({
+        ok: true,
+        ...result,
+        streams,
+        fallbackMirrorUrl: 'https://cobalt.tools/',
+      });
+    } catch (err: any) {
+      return res.status(400).json({
+        ok: false,
+        error: err?.message || 'Unable to extract media stream.',
+        fallbackMirrorUrl: 'https://cobalt.tools/',
+      });
+    }
+  };
+
+  app.get('/api/extract', handleExtract);
+  app.post('/api/extract', handleExtract);
+
+  // Built-in SSRF-safe streaming proxy (/api/proxy-download) with Content-Disposition: attachment
+  app.get('/api/proxy-download', async (req, res) => {
+    try {
+      const rawUrl = String(req.query.url || '').trim();
+      if (!rawUrl) {
+        return res.status(400).json({ error: 'Missing stream URL.' });
+      }
+      await validatePublicHttpUrl(rawUrl);
+
+      const requestedName = String(req.query.filename || '').trim();
+      let defaultName = 'Salman-Jatt-Media.mp4';
+      if (!requestedName) {
+        try {
+          const base = path.basename(new URL(rawUrl).pathname);
+          if (base && /\.[a-z0-9]{2,5}$/i.test(base)) defaultName = base;
+        } catch {
+          // Keep defaultName
+        }
+      }
+      const safeName = sanitizeFilename(requestedName || defaultName, defaultName);
+      const isMediaExt = /\.(mp4|mkv|webm|mov|m4v|mp3|m4a|wav|ogg|flac|aac)$/i.test(safeName);
+
+      const reqHeaders: Record<string, string> = {};
+      if (typeof req.headers.range === 'string' && /^bytes=\d*-\d*$/i.test(req.headers.range)) {
+        reqHeaders.Range = req.headers.range;
+      }
+
+      const ac = new AbortController();
+      req.on('close', () => ac.abort());
+
+      const { response } = await safeFetch(
+        rawUrl,
+        { method: 'GET', headers: reqHeaders, signal: ac.signal },
+        5,
+        25000
+      );
+
+      if (!response.ok && response.status !== 206) {
+        await response.body?.cancel().catch(() => {});
+        return res.status(response.status === 403 || response.status === 404 ? response.status : 502).json({
+          error: `Upstream stream returned HTTP ${response.status}.`,
+        });
+      }
+
+      const upstreamCt = (response.headers.get('content-type') || '').toLowerCase();
+      if (
+        isMediaExt &&
+        (upstreamCt.startsWith('text/html') ||
+          upstreamCt.startsWith('application/json') ||
+          upstreamCt.startsWith('text/plain') ||
+          upstreamCt.startsWith('application/xml') ||
+          upstreamCt.startsWith('text/xml'))
+      ) {
+        await response.body?.cancel().catch(() => {});
+        return res.status(502).json({
+          error: 'Upstream returned a webpage instead of a playable MP4/MP3 stream.',
+        });
+      }
+
+      res.status(response.status === 206 ? 206 : 200);
+      res.setHeader(
+        'Content-Type',
+        upstreamCt && upstreamCt !== 'application/octet-stream' ? upstreamCt : 'application/octet-stream'
+      );
+      const cl = response.headers.get('content-length');
+      if (cl && /^\d+$/.test(cl)) res.setHeader('Content-Length', cl);
+      const cr = response.headers.get('content-range');
+      if (cr) res.setHeader('Content-Range', cr);
+      const ar = response.headers.get('accept-ranges');
+      if (ar) res.setHeader('Accept-Ranges', ar);
+      res.setHeader(
+        'Content-Disposition',
+        `attachment; filename="${safeName.replace(/"/g, '')}"; filename*=UTF-8''${encodeURIComponent(safeName)}`
+      );
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Cache-Control', 'no-store');
+
+      if (!response.body) {
+        return res.end();
+      }
+      await pipeline(Readable.fromWeb(response.body as any), res);
+    } catch (err: any) {
+      if (err?.name === 'AbortError' || res.writableEnded) return;
+      if (!res.headersSent) {
+        res.status(400).json({ error: err?.message || 'Proxy download failed.' });
+      } else {
+        res.end();
+      }
+    }
+  });
+
   // Safe SSRF-checked image proxy for thumbnails
   app.get('/api/thumb', async (req, res) => {
     try {

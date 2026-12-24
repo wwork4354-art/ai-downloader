@@ -2051,7 +2051,7 @@ HOW TO INSTALL (NO PYTHON OR PC SCRIPT, NO EXTRA WEBSITES):
 4. Click "Load unpacked" and select THIS extracted folder (containing manifest.json).
 5. Refresh YouTube — click the "SJ Salman Jatt" button cleanly docked in the top header bar (#masthead #end).
    Pick any quality (4K, 1080p, 720p, 480p, 360p, MP3, or M4A).
-   Downloads happen directly inside Chrome straight into your PC Downloads folder — ZERO SaveFrom or extra tabs!
+   Downloads happen directly inside Chrome straight into your PC Downloads folder — ZERO pop-up ads or extra tabs!
 
 Features:
 - Real in-YouTube stream extraction + IDM-style media stream sniffer

@@ -19,7 +19,7 @@ import {
 import type { FormatOption, MediaCategory, ProbeResult } from '../types';
 import { formatBytes, formatDuration, getPlatformMeta, thumbProxyUrl } from '../lib/format';
 import { fetchDirectStreamAndSave } from '../lib/saveFile';
-import { isYouTubeUrl } from '../lib/youtubeMirror';
+import { COBALT_WEB_URL, isYouTubeUrl } from '../lib/youtubeMirror';
 import { downloadExtensionZip } from '../lib/extensionBuilder';
 import { PlatformIcon } from './PlatformIcon';
 
@@ -571,6 +571,14 @@ function formatHeightRank(fmt: FormatOption): number {
                   <Download className="h-3 w-3" />
                   <span>Get Extension (.zip)</span>
                 </button>
+                <a
+                  href={COBALT_WEB_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 rounded-md border border-blue-500/35 bg-white/80 dark:bg-slate-900/60 px-2.5 py-1.5 text-[11px] font-medium text-blue-800 dark:text-blue-200 hover:bg-white dark:hover:bg-slate-900 transition-colors whitespace-nowrap"
+                >
+                  <span>Cobalt.tools (No Ads)</span>
+                </a>
               </div>
             </div>
           )}
@@ -639,7 +647,19 @@ function formatHeightRank(fmt: FormatOption): number {
                     setDirectSaveError(null);
                     try {
                       const outName = `${(filename.trim() || probe.title).replace(/\.[a-z0-9]{2,5}$/i, '')}.${activeFormat.container || 'mp4'}`;
-                      await fetchDirectStreamAndSave(directStreamUrl, outName);
+                      try {
+                        await fetchDirectStreamAndSave(directStreamUrl, outName);
+                      } catch {
+                        // Fall back cleanly to built-in SSRF-safe /api/proxy-download (Content-Disposition: attachment)
+                        const proxyHref = `/api/proxy-download?url=${encodeURIComponent(directStreamUrl)}&filename=${encodeURIComponent(outName)}`;
+                        const a = document.createElement('a');
+                        a.href = proxyHref;
+                        a.download = outName;
+                        a.style.display = 'none';
+                        document.body.appendChild(a);
+                        a.click();
+                        window.setTimeout(() => a.remove(), 2000);
+                      }
                     } catch (err: any) {
                       setDirectSaveError(
                         err?.message ||

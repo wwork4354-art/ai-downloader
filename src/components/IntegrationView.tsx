@@ -153,7 +153,7 @@ export function IntegrationView() {
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
             <span className="inline-flex items-center gap-1.5 text-slate-700 dark:text-slate-200 font-medium">
               <Zap className="h-3.5 w-3.5 text-blue-500" />
-              Clicking any option downloads directly inside Chrome to your PC Downloads — no SaveFrom or extra tabs
+              Clicking any option downloads directly inside Chrome to your PC Downloads — no pop-up ads or extra tabs
             </span>
           </div>
           <button

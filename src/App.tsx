@@ -78,9 +78,14 @@ function loadLocalJobs(): DownloadJob[] {
       const staleError =
         typeof j.errorMessage === 'string' &&
         /pc local engine|parallel fetch|cors blocked|stream could not be fetched directly/i.test(j.errorMessage);
+      const cleanMirrorUrl =
+        typeof j.mirrorUrl === 'string' && /savefrom/i.test(j.mirrorUrl)
+          ? 'https://cobalt.tools/'
+          : j.mirrorUrl;
       return {
         ...j,
         blobUrl: undefined,
+        mirrorUrl: cleanMirrorUrl,
         status: j.status === 'downloading' || j.status === 'probing' ? 'paused' : j.status,
         speedBps: 0,
         etaSec: j.status === 'completed' ? 0 : null,
@@ -371,10 +376,10 @@ export default function App() {
           // Continue to server & client extractors
         }
       }
-      // 2) Try backend /api/probe if extension didn't return direct streams
+      // 2) Try built-in server /api/extract (Piped / Invidious / Cobalt / TikWM / FxTwitter / Reddit)
       if (!resolvedProbe && backendAvailable) {
         try {
-          const res = await fetch('/api/probe', {
+          const res = await fetch('/api/extract', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
