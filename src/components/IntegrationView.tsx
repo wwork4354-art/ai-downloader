@@ -70,7 +70,7 @@ export function IntegrationView() {
           Connect Salman Jatt Like IDM
         </h2>
         <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-          Show the <strong className="font-medium text-slate-700 dark:text-slate-200">SJ Salman Jatt</strong> button cleanly in YouTube&apos;s top header bar — downloads 4K, 2K, 1080p, 720p, 480p, 360p &amp; MP3 directly inside the same page at <strong>8× parallel speed</strong> with zero external websites, zero Python setup, and zero <span className="font-mono text-xs">.txt</span> errors.
+          Show the <strong className="font-medium text-slate-700 dark:text-slate-200">SJ Salman Jatt</strong> button cleanly in YouTube&apos;s top header bar — displays instant <strong>1080p MP4, 720p MP4, 480p MP4, 360p MP4 &amp; 320kbps MP3</strong> options and opens your live web app (editable <span className="font-mono text-xs">*.workers.dev</span> URL in the popup) in a new tab with zero HTTP 403 errors.
         </p>
       </div>
 
@@ -109,12 +109,11 @@ export function IntegrationView() {
                   Download from this video
                 </div>
                 {[
-                  { label: 'Movie / Video 4K', meta: '2160p MP4' },
-                  { label: '2K QHD Video', meta: '1440p MP4' },
-                  { label: 'Full HD Video', meta: '1080p MP4' },
-                  { label: 'HD Video', meta: '720p MP4' },
-                  { label: 'Song / Audio MP3', meta: 'M4A / MP3' },
-                  { label: 'Cover Thumbnail', meta: 'Image' },
+                  { label: '1080p MP4', meta: 'Full HD' },
+                  { label: '720p MP4', meta: 'HD' },
+                  { label: '480p MP4', meta: 'SD' },
+                  { label: '360p MP4', meta: 'Data Saver' },
+                  { label: '320kbps MP3', meta: 'Audio' },
                 ].map((opt) => (
                   <div
                     key={opt.label}
@@ -152,7 +151,7 @@ export function IntegrationView() {
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
             <span className="inline-flex items-center gap-1.5 text-slate-700 dark:text-slate-200 font-medium">
               <Zap className="h-3.5 w-3.5 text-blue-500" />
-              Clicking any quality downloads straight inside the same page with a live IDM progress bar (8× speed, MB/s, ETA) — zero external websites, zero local helper, zero .txt errors
+              Clicking any quality immediately opens your live Salman Jatt web app in a new tab with the video URL &amp; quality pre-selected — zero HTTP 403 errors, zero external ad sites
             </span>
           </div>
           <button
@@ -189,12 +188,12 @@ export function IntegrationView() {
           </div>
 
           <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-            True <strong>In-Page IDM Engine (v4.0.0)</strong> docked cleanly in YouTube&apos;s top header bar (player 100% unobstructed). Reads live page streams for <strong>4K (2160p), 2K (1440p), Full HD (1080p), 720p, 480p, 360p, 240p, 144p, Audio &amp; HD JPG</strong>, downloads with <strong>8 parallel HTTP Range connections</strong>, and shows a live in-page progress bar with speed &amp; ETA. Never opens any external website and never creates <code>.txt</code> error downloads.
+            Clean header-docked <strong>SJ Salman Jatt (v4.1.0)</strong> button on YouTube (player 100% unobstructed). Never fetches blocked Piped/Invidious APIs inside <code>content.js</code> — so zero <strong>HTTP 403</strong> errors ever appear. Shows <strong>1080p MP4, 720p MP4, 480p MP4, 360p MP4 &amp; 320kbps MP3</strong> and opens your live web app (editable <code>*.workers.dev</code> URL inside the popup) directly in a new tab.
           </p>
 
           <ol className="space-y-1.5 text-xs text-slate-600 dark:text-slate-400 list-decimal list-inside">
             <li>Remove any older <strong>Salman Jatt</strong> extension from <span className="font-mono text-slate-800 dark:text-slate-200">chrome://extensions</span> first.</li>
-            <li>Download and unzip the fresh v4.0.0 <span className="font-mono text-slate-800 dark:text-slate-200">salman-jatt-extension.zip</span>.</li>
+            <li>Download and unzip the fresh v4.1.0 <span className="font-mono text-slate-800 dark:text-slate-200">salman-jatt-extension.zip</span>.</li>
             <li>Enable <strong>Developer mode</strong>, click <strong>Load unpacked</strong>, and select the unzipped folder.</li>
           </ol>
 

@@ -733,7 +733,7 @@ async function startJobExecution(job: InternalJob) {
       if (stat.size <= 100000) {
         fs.rmSync(finalDest, { force: true });
         throw new Error(
-          'Downloaded media is too small (100 KB or less) and would play blank in VLC. Try another quality or use the SJ Salman Jatt Chrome Extension (v4.0) directly inside the page.'
+          'Downloaded media is too small (100 KB or less) and would play blank in VLC. Try another quality or check your link inside the SJ Salman Jatt web app.'
         );
       }
       const fd = fs.openSync(finalDest, 'r');
@@ -758,7 +758,7 @@ async function startJobExecution(job: InternalJob) {
         if (!['ftyp', 'moov', 'mdat', 'free', 'wide', 'skip', 'styp'].includes(box)) {
           fs.rmSync(finalDest, { force: true });
           throw new Error(
-            'Downloaded file is not a valid MP4/M4A video container. Try another quality or use the SJ Salman Jatt Chrome Extension (v4.0) directly inside the page.'
+            'Downloaded file is not a valid MP4/M4A video container. Try another quality or check your link inside the SJ Salman Jatt web app.'
           );
         }
       }

@@ -560,7 +560,7 @@ function formatHeightRank(fmt: FormatOption): number {
               <div className="flex items-start gap-2 min-w-0">
                 <Download className="h-4 w-4 shrink-0 mt-0.5 text-blue-600 dark:text-blue-400" />
                 <span className="leading-relaxed">
-                  YouTube blocks cloud server IPs. Install or reload the <strong>SJ Salman Jatt</strong> Chrome Extension (v4.0) to download 4K, 2K, 1080p, 720p &amp; MP3 directly inside YouTube and inside this app at 8× parallel speed — zero external websites.
+                  YouTube blocks cloud server IPs. Install or reload the <strong>SJ Salman Jatt</strong> Chrome Extension (v4.1) for clean instant quality options on YouTube that send links straight to your live web app with zero HTTP 403 errors.
                 </span>
               </div>
               <div className="flex items-center gap-1.5 shrink-0">
@@ -657,7 +657,7 @@ function formatHeightRank(fmt: FormatOption): number {
                       setDirectSaveError(
                         err?.message ||
                           (isYouTube
-                            ? 'Install or reload the SJ Salman Jatt Chrome Extension (v4.0) for fast in-page YouTube downloads.'
+                            ? 'Install or reload the SJ Salman Jatt Chrome Extension (v4.1) for clean zero-403 YouTube options.'
                             : 'Could not save this stream directly. Try another quality.')
                       );
                     } finally {
