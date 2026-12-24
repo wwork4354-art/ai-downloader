@@ -3,6 +3,7 @@ import {
   buildBackgroundJs,
   buildContentScript,
   buildManifestJson,
+  buildPageBridgeJs,
   buildPopupHtml,
   buildPopupJs,
   buildReadme,
@@ -46,6 +47,7 @@ export async function generateExtensionZipBlob(
 
   const zip = new JSZip();
   zip.file('manifest.json', buildManifestJson(appOrigin, hasIcon));
+  zip.file('page-bridge.js', buildPageBridgeJs());
   zip.file('background.js', buildBackgroundJs(appOrigin));
   zip.file('content.js', buildContentScript(appOrigin));
   zip.file('popup.html', buildPopupHtml());

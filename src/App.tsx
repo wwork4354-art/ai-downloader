@@ -673,7 +673,7 @@ export default function App() {
 
     if (isYouTubeMedia && (!payload.resolvedUrl || isHighResUnmatchedYouTube)) {
       showToast(
-        'Install or reload the SJ Salman Jatt Chrome Extension (v3.0) to download YouTube videos directly with zero extra tabs.',
+        'Install or reload the SJ Salman Jatt Chrome Extension (v4.0) to download 4K, 2K & Full HD directly inside the page with zero extra websites.',
         'info'
       );
       setActiveView('integration');
@@ -772,7 +772,7 @@ export default function App() {
       if (!parsed.isJson || !res.ok || !parsed.data?.job) {
         if (isYouTubeMedia) {
           showToast(
-            'Use the SJ Salman Jatt Chrome Extension (v3.0) to download YouTube videos directly inside Chrome.',
+            'Use the SJ Salman Jatt Chrome Extension (v4.0) to download YouTube videos directly inside the page at 8× speed.',
             'info'
           );
           return;
@@ -791,7 +791,7 @@ export default function App() {
     } catch (err: any) {
       if (isYouTubeMedia) {
         showToast(
-          'Use the SJ Salman Jatt Chrome Extension (v3.0) to download YouTube videos directly inside Chrome.',
+          'Use the SJ Salman Jatt Chrome Extension (v4.0) to download YouTube videos directly inside the page at 8× speed.',
           'info'
         );
       } else {

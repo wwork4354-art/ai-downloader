@@ -139,6 +139,7 @@ const CANONICAL_VIDEO_PRESETS: Array<{
   resolution: string;
 }> = [
   { id: '2160p', height: 2160, label: '4K (2160p MP4)', shortLabel: '4K MP4', resolution: '3840×2160' },
+  { id: '1440p', height: 1440, label: '2K (1440p MP4)', shortLabel: '2K MP4', resolution: '2560×1440' },
   { id: '1080p', height: 1080, label: 'Full HD (1080p MP4)', shortLabel: '1080p MP4', resolution: '1920×1080' },
   { id: '720p', height: 720, label: 'HD (720p MP4)', shortLabel: '720p MP4', resolution: '1280×720' },
   { id: '480p', height: 480, label: 'Standard (480p MP4)', shortLabel: '480p MP4', resolution: '854×480' },

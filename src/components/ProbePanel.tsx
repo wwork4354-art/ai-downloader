@@ -19,7 +19,7 @@ import {
 import type { FormatOption, MediaCategory, ProbeResult } from '../types';
 import { formatBytes, formatDuration, getPlatformMeta, thumbProxyUrl } from '../lib/format';
 import { fetchDirectStreamAndSave } from '../lib/saveFile';
-import { COBALT_WEB_URL, isYouTubeUrl } from '../lib/youtubeMirror';
+import { isYouTubeUrl } from '../lib/youtubeMirror';
 import { downloadExtensionZip } from '../lib/extensionBuilder';
 import { PlatformIcon } from './PlatformIcon';
 
@@ -97,6 +97,7 @@ const PANEL_VIDEO_PRESETS: Array<{
   resolution: string;
 }> = [
   { id: '2160p', label: '4K (2160p MP4)', shortLabel: '4K MP4', resolution: '2160p MP4' },
+  { id: '1440p', label: '2K (1440p MP4)', shortLabel: '2K MP4', resolution: '1440p MP4' },
   { id: '1080p', label: 'Full HD (1080p MP4)', shortLabel: '1080p MP4', resolution: '1080p MP4' },
   { id: '720p', label: 'HD (720p MP4)', shortLabel: '720p MP4', resolution: '720p MP4' },
   { id: '480p', label: 'Standard (480p MP4)', shortLabel: '480p MP4', resolution: '480p MP4' },
@@ -559,7 +560,7 @@ function formatHeightRank(fmt: FormatOption): number {
               <div className="flex items-start gap-2 min-w-0">
                 <Download className="h-4 w-4 shrink-0 mt-0.5 text-blue-600 dark:text-blue-400" />
                 <span className="leading-relaxed">
-                  YouTube blocks cloud server IPs. Install or reload the <strong>SJ Salman Jatt</strong> Chrome Extension (v3.0) to download 4K, 1080p, 720p &amp; MP3 directly inside YouTube and inside this app — zero external websites.
+                  YouTube blocks cloud server IPs. Install or reload the <strong>SJ Salman Jatt</strong> Chrome Extension (v4.0) to download 4K, 2K, 1080p, 720p &amp; MP3 directly inside YouTube and inside this app at 8× parallel speed — zero external websites.
                 </span>
               </div>
               <div className="flex items-center gap-1.5 shrink-0">
@@ -571,14 +572,6 @@ function formatHeightRank(fmt: FormatOption): number {
                   <Download className="h-3 w-3" />
                   <span>Get Extension (.zip)</span>
                 </button>
-                <a
-                  href={COBALT_WEB_URL}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 rounded-md border border-blue-500/35 bg-white/80 dark:bg-slate-900/60 px-2.5 py-1.5 text-[11px] font-medium text-blue-800 dark:text-blue-200 hover:bg-white dark:hover:bg-slate-900 transition-colors whitespace-nowrap"
-                >
-                  <span>Cobalt.tools (No Ads)</span>
-                </a>
               </div>
             </div>
           )}
@@ -664,7 +657,7 @@ function formatHeightRank(fmt: FormatOption): number {
                       setDirectSaveError(
                         err?.message ||
                           (isYouTube
-                            ? 'Install or reload the SJ Salman Jatt Chrome Extension (v3.0) for direct silent YouTube downloads.'
+                            ? 'Install or reload the SJ Salman Jatt Chrome Extension (v4.0) for fast in-page YouTube downloads.'
                             : 'Could not save this stream directly. Try another quality.')
                       );
                     } finally {

@@ -5,6 +5,7 @@ import {
   buildBackgroundJs,
   buildContentScript,
   buildManifestJson,
+  buildPageBridgeJs,
   buildPopupHtml,
   buildPopupJs,
   buildReadme,
@@ -26,6 +27,7 @@ function buildExtensionEntries(safeOrigin: string): ZipEntry[] {
 
   const entries: ZipEntry[] = [
     { name: 'manifest.json', content: buildManifestJson(safeOrigin, hasIcon) },
+    { name: 'page-bridge.js', content: buildPageBridgeJs() },
     { name: 'background.js', content: buildBackgroundJs(safeOrigin) },
     { name: 'content.js', content: buildContentScript(safeOrigin) },
     { name: 'popup.html', content: buildPopupHtml() },

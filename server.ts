@@ -577,7 +577,39 @@ async function startJobExecution(job: InternalJob) {
           supportsRanges = (response.headers.get('accept-ranges') || '').toLowerCase().includes('bytes');
         }
       } catch {
-        // Fallback single-stream GET
+        // Will try GET Range: bytes=0-0 below
+      }
+
+      if (!supportsRanges || totalBytes === 0) {
+        try {
+          const { response: rangeRes } = await safeFetch(
+            targetUrl,
+            { method: 'GET', headers: { Range: 'bytes=0-0' } },
+            5,
+            10000
+          );
+          if (rangeRes.status === 206) {
+            supportsRanges = true;
+            const cr = rangeRes.headers.get('content-range') || '';
+            const m = cr.match(/\/(\d+)\s*$/);
+            if (m) totalBytes = Number(m[1]);
+          } else if (rangeRes.ok) {
+            const cl = rangeRes.headers.get('content-length');
+            if (cl && /^\d+$/.test(cl) && totalBytes === 0) totalBytes = Number(cl);
+            if ((rangeRes.headers.get('accept-ranges') || '').toLowerCase().includes('bytes')) {
+              supportsRanges = true;
+            }
+          }
+          if (rangeRes.body) {
+            try {
+              await rangeRes.body.cancel();
+            } catch {
+              // ignore cancel error
+            }
+          }
+        } catch {
+          // Fallback single-stream GET
+        }
       }
 
       job.totalBytes = totalBytes;
@@ -613,6 +645,33 @@ async function startJobExecution(job: InternalJob) {
     job.abortControllers = [];
     scheduleBroadcast();
 
+    const ffmpegVersion = await findFfmpegVersion();
+    const shouldMuxAudio = Boolean(job.audioUrl && ffmpegVersion && job.category === 'video');
+    const audioDest = shouldMuxAudio ? resolveSafeChildPath(job.partDir, `audio-${job.id}`) : null;
+    let audioReady = false;
+    let audioPromise: Promise<void> | null = null;
+
+    if (shouldMuxAudio && job.audioUrl && audioDest) {
+      const audioUrl = job.audioUrl;
+      await validatePublicHttpUrl(audioUrl);
+      const audioAc = new AbortController();
+      job.abortControllers.push(audioAc);
+      audioPromise = (async () => {
+        const { response: aRes } = await safeFetch(
+          audioUrl,
+          { method: 'GET', signal: audioAc.signal },
+          4,
+          30000
+        );
+        if (!aRes.ok || !aRes.body) {
+          throw new Error(`Could not fetch adaptive audio track (HTTP ${aRes.status}).`);
+        }
+        const aws = fs.createWriteStream(audioDest);
+        await pipeline(Readable.fromWeb(aRes.body as any), aws);
+        audioReady = true;
+      })();
+    }
+
     const tasks = job.segments
       .filter((s) => s.status !== 'complete')
       .map((seg) => {
@@ -621,8 +680,19 @@ async function startJobExecution(job: InternalJob) {
         return runHttpSegment(job, seg, targetUrl, ac);
       });
 
-    await Promise.all(tasks);
-    if (job.status !== 'downloading') return;
+    try {
+      await Promise.all(audioPromise ? [...tasks, audioPromise] : tasks);
+    } catch (err) {
+      for (const ac of job.abortControllers) {
+        try { ac.abort(); } catch { /* ignore */ }
+      }
+      if (audioDest) fs.rmSync(audioDest, { force: true });
+      throw err;
+    }
+    if (job.status !== 'downloading') {
+      if (audioDest) fs.rmSync(audioDest, { force: true });
+      return;
+    }
 
     job.status = 'merging';
     scheduleBroadcast();
@@ -638,17 +708,7 @@ async function startJobExecution(job: InternalJob) {
     const finalName = sanitizeFilename(job.filename);
     const finalDest = resolveSafeChildPath(job.partDir, finalName);
 
-    const ffmpegVersion = await findFfmpegVersion();
-    if (job.audioUrl && ffmpegVersion && job.category === 'video') {
-      await validatePublicHttpUrl(job.audioUrl);
-      const audioDest = resolveSafeChildPath(job.partDir, `audio-${job.id}`);
-      const { response: aRes } = await safeFetch(job.audioUrl, { method: 'GET' }, 4, 20000);
-      if (!aRes.ok || !aRes.body) {
-        fs.rmSync(rawDest, { force: true });
-        throw new Error(`Could not fetch adaptive audio track (HTTP ${aRes.status}).`);
-      }
-      const aws = fs.createWriteStream(audioDest);
-      await pipeline(Readable.fromWeb(aRes.body as any), aws);
+    if (shouldMuxAudio && audioDest && audioReady) {
       try {
         await runFfmpegMuxStreams(rawDest, audioDest, finalDest);
       } finally {
@@ -673,7 +733,7 @@ async function startJobExecution(job: InternalJob) {
       if (stat.size <= 100000) {
         fs.rmSync(finalDest, { force: true });
         throw new Error(
-          'Downloaded media is too small (100 KB or less) and would play blank in VLC. Try another quality or configure a Cobalt API URL in Settings.'
+          'Downloaded media is too small (100 KB or less) and would play blank in VLC. Try another quality or use the SJ Salman Jatt Chrome Extension (v4.0) directly inside the page.'
         );
       }
       const fd = fs.openSync(finalDest, 'r');
@@ -698,7 +758,7 @@ async function startJobExecution(job: InternalJob) {
         if (!['ftyp', 'moov', 'mdat', 'free', 'wide', 'skip', 'styp'].includes(box)) {
           fs.rmSync(finalDest, { force: true });
           throw new Error(
-            'Downloaded file is not a valid MP4/M4A video container. Try another quality or configure a Cobalt API URL in Settings.'
+            'Downloaded file is not a valid MP4/M4A video container. Try another quality or use the SJ Salman Jatt Chrome Extension (v4.0) directly inside the page.'
           );
         }
       }

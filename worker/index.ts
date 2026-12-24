@@ -427,7 +427,7 @@ async function handleExtract(request: Request): Promise<Response> {
         canDownloadDirectly: false,
         streams: [],
         fallbackMirrorUrl: COBALT_WEB_URL,
-        note: 'Use the SJ Salman Jatt Chrome Extension or open ad-free https://cobalt.tools for this video.',
+        note: 'Use the SJ Salman Jatt Chrome Extension (v4.0) to download all qualities directly inside YouTube.',
       });
     }
 
