@@ -70,7 +70,7 @@ export function IntegrationView() {
           Connect Salman Jatt Like IDM
         </h2>
         <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-          Show the <strong className="font-medium text-slate-700 dark:text-slate-200">SJ Salman Jatt</strong> button neatly in YouTube&apos;s top header bar (or above videos on other sites) so the video screen stays 100% unobstructed.
+          Show the <strong className="font-medium text-slate-700 dark:text-slate-200">SJ Salman Jatt</strong> button cleanly in YouTube&apos;s top header bar — downloads 4K, 1080p, 720p &amp; MP3 directly inside YouTube and inside this app with zero extra websites or Python setup.
         </p>
       </div>
 
@@ -153,7 +153,7 @@ export function IntegrationView() {
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
             <span className="inline-flex items-center gap-1.5 text-slate-700 dark:text-slate-200 font-medium">
               <Zap className="h-3.5 w-3.5 text-blue-500" />
-              Clicking any option opens Salman Jatt with that quality or translated audio language selected
+              Clicking any option downloads directly inside Chrome to your PC Downloads — no SaveFrom or extra tabs
             </span>
           </div>
           <button
@@ -190,7 +190,7 @@ export function IntegrationView() {
           </div>
 
           <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-            Adds the floating <strong>Salman Jatt</strong> button right on top of YouTube songs &amp; movies, auto-intercepts clickable <code>.exe</code>, <code>.apk</code>, <code>.zip</code>, <code>.rar</code>, <code>.iso</code>, <code>.dmg</code>, and <code>.pdf</code> downloads, and adds right-click <strong>Download with Salman Jatt</strong> menu items.
+            Adds the header-docked <strong>SJ Salman Jatt</strong> button inside YouTube (outside the video screen), detects real HD video &amp; audio streams automatically, merges 1080p/4K with FFmpeg silently, and auto-grabs <code>.exe</code>, <code>.apk</code>, <code>.zip</code>, <code>.rar</code>, <code>.iso</code>, and <code>.pdf</code> downloads — zero extra websites, zero Python scripts.
           </p>
 
           <ol className="space-y-1.5 text-xs text-slate-600 dark:text-slate-400 list-decimal list-inside">

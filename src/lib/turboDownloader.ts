@@ -8,7 +8,6 @@ import {
   triggerAnchorDownload,
   validateMediaBlob,
 } from './saveFile';
-import { buildMirrorUrl, isYouTubeUrl } from './youtubeMirror';
 
 interface TurboSegmentBuffer {
   index: number;
@@ -152,35 +151,6 @@ function failSession(session: TurboSession, message: string) {
     seg.speedBps = 0;
   }
 
-  // Never show a red stream error on YouTube — hand off cleanly to SaveFrom Fast HD Mirror
-  if (
-    session.onMirrorFallback &&
-    isYouTubeUrl(session.job.url, session.job.platform) &&
-    session.job.category !== 'image' &&
-    session.job.category !== 'file'
-  ) {
-    const mirrorUrl = buildMirrorUrl(session.job.url, 'savefrom');
-    const mirrorJob: DownloadJob = {
-      ...session.job,
-      status: 'completed',
-      progress: 100,
-      speedBps: 0,
-      etaSec: 0,
-      completedAt: Date.now(),
-      hasOutputFile: false,
-      blobUrl: undefined,
-      errorMessage: null,
-      openedInMirror: true,
-      mirrorUrl,
-      segments: [],
-    };
-    session.completed = true;
-    session.job = mirrorJob;
-    activeSessions.delete(session.job.id);
-    session.onMirrorFallback(mirrorJob);
-    return;
-  }
-
   session.completed = false;
   session.job = {
     ...session.job,
@@ -275,13 +245,8 @@ function switchToNextCorsProxy(session: TurboSession, reason: string): boolean {
   return true;
 }
 
-function shouldFastMirrorYouTube(session: TurboSession): boolean {
-  return Boolean(
-    session.onMirrorFallback &&
-      isYouTubeUrl(session.job.url, session.job.platform) &&
-      session.job.category !== 'image' &&
-      session.job.category !== 'file'
-  );
+function shouldFastMirrorYouTube(_session: TurboSession): boolean {
+  return false;
 }
 
 function handleDirectFallbackOrFail(session: TurboSession, reason: string) {

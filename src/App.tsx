@@ -41,10 +41,12 @@ import { useOnlineStatus } from './hooks/useOnlineStatus';
 import { isBackendUnavailable, safeReadJson } from './lib/http';
 import { extractMediaClient } from './lib/clientExtractor';
 import {
-  FAST_HD_MIRROR_BADGE,
+  downloadViaExtension,
+  pingSalmanJattExtension,
+  probeViaExtension,
+} from './lib/extensionBridge';
+import {
   isYouTubeUrl,
-  openFastHdMirror,
-  type MirrorProvider,
 } from './lib/youtubeMirror';
 import {
   cancelTurboDownload,
@@ -83,7 +85,7 @@ function loadLocalJobs(): DownloadJob[] {
         speedBps: 0,
         etaSec: j.status === 'completed' ? 0 : null,
         errorMessage: staleError
-          ? 'Could not download directly. Retry or open Fast HD Mirror.'
+          ? 'Use the SJ Salman Jatt Chrome Extension for direct silent YouTube downloads.'
           : j.errorMessage,
       };
     });
@@ -126,7 +128,6 @@ export default function App() {
 
   const [jobs, setJobs] = useState<DownloadJob[]>([]);
   const [localJobs, setLocalJobs] = useState<DownloadJob[]>(() => loadLocalJobs());
-  const [mirroredServerJobs, setMirroredServerJobs] = useState<Record<string, string>>({});
   const [backendAvailable, setBackendAvailable] = useState<boolean>(true);
   const [search, setSearch] = useState('');
   const [urlInput, setUrlInput] = useState('');
@@ -194,61 +195,24 @@ export default function App() {
       });
   }, []);
 
-  const triggerFastHdMirror = (
-    url: string,
-    provider: MirrorProvider = 'savefrom',
-    jobMeta?: {
-      title?: string;
-      filename?: string;
-      category?: MediaCategory;
-      formatId?: string;
-      formatLabel?: string;
-      container?: string;
-      thumbnailUrl?: string | null;
-    }
-  ) => {
-    const mirrorUrl = openFastHdMirror(url, provider);
-    if (jobMeta) {
-      const now = Date.now();
-      const id = `local-${now}-${Math.random().toString(36).slice(2, 8)}`;
-      const mirrorJob: DownloadJob = {
-        id,
-        url,
-        resolvedUrl: null,
-        filename: jobMeta.filename || `${jobMeta.title || 'YouTube Video'}.mp4`,
-        title: jobMeta.title || 'YouTube Video',
-        platform: 'youtube',
-        category: jobMeta.category || 'video',
-        formatId: jobMeta.formatId || '1080p',
-        formatLabel: jobMeta.formatLabel || '1080p MP4',
-        container: jobMeta.container || 'mp4',
-        thumbnailUrl: jobMeta.thumbnailUrl || null,
-        status: 'completed',
-        totalBytes: 0,
-        downloadedBytes: 0,
-        progress: 100,
-        speedBps: 0,
-        etaSec: 0,
-        connections: 1,
-        resumable: false,
-        segments: [],
-        speedHistory: [],
-        createdAt: now,
-        updatedAt: now,
-        completedAt: now,
-        errorMessage: null,
-        engine: 'direct-http',
-        hasOutputFile: false,
-        localOnly: true,
-        openedInMirror: true,
-        mirrorUrl,
-      };
-      autoSavedJobIdsRef.current.add(id);
-      setLocalJobs((prev) => [mirrorJob, ...prev]);
-    }
-    showToast(FAST_HD_MIRROR_BADGE);
-    return mirrorUrl;
-  };
+  const [extensionReady, setExtensionReady] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    void pingSalmanJattExtension().then((ok) => {
+      if (active && ok) setExtensionReady(true);
+    });
+    const onMsg = (event: MessageEvent) => {
+      if (event.source === window && event.origin === window.location.origin && event.data?.source === 'salman-jatt-ext' && event.data?.type === 'READY') {
+        setExtensionReady(true);
+      }
+    };
+    window.addEventListener('message', onMsg);
+    return () => {
+      active = false;
+      window.removeEventListener('message', onMsg);
+    };
+  }, []);
 
   // Live SSE updates for download queue (skipped when running on static hosting)
   useEffect(() => {
@@ -322,18 +286,10 @@ export default function App() {
       });
       showToast(`Saved to Downloads: ${job.filename}`);
     } catch (err: any) {
-      if (isYouTubeUrl(job.url, job.platform) && job.category !== 'image' && job.category !== 'file') {
-        const mirrorUrl = triggerFastHdMirror(job.url, 'savefrom');
-        setLocalJobs((prev) =>
-          prev.map((j) =>
-            j.id === job.id
-              ? { ...j, status: 'completed', progress: 100, errorMessage: null, openedInMirror: true, mirrorUrl }
-              : j
-          )
-        );
-      } else {
-        showToast(err?.message || 'Could not save file to device.', 'error');
-      }
+      showToast(
+        err?.message || 'Could not save file directly. Reload the SJ Salman Jatt extension for direct YouTube downloads.',
+        'error'
+      );
     } finally {
       setSavingJobId(null);
     }
@@ -369,16 +325,6 @@ export default function App() {
           .catch(() => {
             showToast(`Click the green download icon to save ${j.filename}`, 'error');
           });
-      } else if (
-        j.status === 'error' &&
-        isYouTubeUrl(j.url, j.platform) &&
-        j.category !== 'image' &&
-        j.category !== 'file' &&
-        !autoSavedJobIdsRef.current.has(`mirror:${j.id}`)
-      ) {
-        autoSavedJobIdsRef.current.add(`mirror:${j.id}`);
-        const mirrorUrl = triggerFastHdMirror(j.url, 'savefrom');
-        setMirroredServerJobs((prev) => ({ ...prev, [j.id]: mirrorUrl }));
       }
     }
   }, [jobs, backendAvailable]);
@@ -413,8 +359,20 @@ export default function App() {
     setActiveView('downloads');
     try {
       let resolvedProbe: ProbeResult | null = null;
-      // Try backend /api/probe first if available
-      if (backendAvailable) {
+      // 1) Try the SJ Salman Jatt Chrome Extension bridge FIRST (uses user's own residential IP inside Chrome)
+      if (isYouTubeUrl(target) || extensionReady) {
+        try {
+          const extProbe = await probeViaExtension(target);
+          if (extProbe && extProbe.canDownloadDirectly) {
+            setExtensionReady(true);
+            resolvedProbe = extProbe;
+          }
+        } catch {
+          // Continue to server & client extractors
+        }
+      }
+      // 2) Try backend /api/probe if extension didn't return direct streams
+      if (!resolvedProbe && backendAvailable) {
         try {
           const res = await fetch('/api/probe', {
             method: 'POST',
@@ -498,17 +456,10 @@ export default function App() {
             startImmediately: true,
           });
         } else if (resolvedProbe.platform === 'youtube') {
-          triggerFastHdMirror(resolvedProbe.url, 'savefrom', {
-            title: resolvedProbe.title,
-            filename: `${resolvedProbe.title.replace(/\.[a-z0-9]{2,5}$/i, '')}.${wantedCat === 'audio' ? 'mp3' : 'mp4'}`,
-            category: wantedCat === 'audio' ? 'audio' : 'video',
-            formatId: wantedQuality || '1080p',
-            formatLabel: wantedQuality === '2160p' ? '4K MP4' : wantedCat === 'audio' ? 'MP3 320k' : '1080p MP4',
-            container: wantedCat === 'audio' ? 'mp3' : 'mp4',
-            thumbnailUrl: resolvedProbe.thumbnailUrl,
-          });
-          setProbeResult(null);
-          setUrlInput('');
+          showToast(
+            'Install or reload the SJ Salman Jatt Chrome Extension for direct 1-click YouTube downloads.',
+            'info'
+          );
         } else {
           showToast(`Loaded ${resolvedProbe.platformName} details. Select an available format.`, 'info');
         }
@@ -626,21 +577,101 @@ export default function App() {
       !payload.directMatch &&
       (payload.formatId === '2160p' || payload.formatId === '1080p');
 
-    // Never show red stream errors on YouTube 1080p/4K or missing direct stream URLs
-    if (isYouTubeMedia && (!payload.resolvedUrl || isHighResUnmatchedYouTube)) {
-      triggerFastHdMirror(payload.url, 'savefrom', {
-        title: payload.title,
+    // When the SJ Salman Jatt Chrome Extension is installed, run direct silent download
+    // (including FFmpeg HD video+audio merge) straight into PC Downloads — zero extra websites!
+    if (isYouTubeMedia && payload.resolvedUrl && extensionReady) {
+      const now = Date.now();
+      const id = `local-${now}-${Math.random().toString(36).slice(2, 8)}`;
+      const extJob: DownloadJob = {
+        id,
+        url: payload.url,
+        resolvedUrl: payload.resolvedUrl,
+        audioUrl: payload.audioUrl || null,
         filename: payload.filename,
+        title: payload.title,
+        platform: payload.platform,
         category: payload.category,
         formatId: payload.formatId,
         formatLabel: payload.formatLabel,
         container: payload.container,
         thumbnailUrl: payload.thumbnailUrl,
-      });
+        status: 'downloading',
+        totalBytes: payload.sizeBytes || 0,
+        downloadedBytes: 0,
+        progress: 25,
+        speedBps: 0,
+        etaSec: null,
+        connections: 1,
+        resumable: false,
+        segments: [],
+        speedHistory: [],
+        createdAt: now,
+        updatedAt: now,
+        completedAt: null,
+        errorMessage: null,
+        engine: 'direct-http',
+        hasOutputFile: false,
+        localOnly: true,
+      };
+      setLocalJobs((prev) => [extJob, ...prev]);
       setProbeResult(null);
       setPreferredCategory(null);
       setPreferredQuality(null);
       setUrlInput('');
+      showToast(`Downloading directly via Salman Jatt Extension: ${payload.filename}`);
+      const extRes = await downloadViaExtension({
+        url: payload.resolvedUrl,
+        audioUrl: payload.audioUrl || null,
+        title: payload.title,
+        category: payload.category,
+        container: payload.container,
+        formatId: payload.formatId,
+        needsMux: Boolean(
+          (payload.category === 'video' && payload.audioUrl) ||
+            (payload.category === 'audio' && payload.container === 'mp3')
+        ),
+      });
+      if (extRes && extRes.ok) {
+        autoSavedJobIdsRef.current.add(id);
+        setLocalJobs((prev) =>
+          prev.map((j) =>
+            j.id === id
+              ? {
+                  ...j,
+                  status: 'completed',
+                  progress: 100,
+                  completedAt: Date.now(),
+                  updatedAt: Date.now(),
+                  errorMessage: null,
+                }
+              : j
+          )
+        );
+        showToast(`Saved directly to Downloads: ${payload.filename}`);
+        return;
+      }
+      setLocalJobs((prev) =>
+        prev.map((j) =>
+          j.id === id
+            ? {
+                ...j,
+                status: 'error',
+                errorMessage:
+                  extRes?.message || 'Could not download directly. Play the video briefly on YouTube and retry.',
+              }
+            : j
+        )
+      );
+      showToast(extRes?.message || 'Could not download directly.', 'error');
+      return;
+    }
+
+    if (isYouTubeMedia && (!payload.resolvedUrl || isHighResUnmatchedYouTube)) {
+      showToast(
+        'Install or reload the SJ Salman Jatt Chrome Extension (v3.0) to download YouTube videos directly with zero extra tabs.',
+        'info'
+      );
+      setActiveView('integration');
       return;
     }
 
@@ -706,17 +737,7 @@ export default function App() {
               showToast(updated.errorMessage, 'error');
             }
           },
-          backendAvailable,
-          (mirrorJob) => {
-            autoSavedJobIdsRef.current.add(mirrorJob.id);
-            const url = openFastHdMirror(mirrorJob.url, 'savefrom');
-            setLocalJobs((prev) =>
-              prev.map((j) =>
-                j.id === mirrorJob.id ? { ...mirrorJob, openedInMirror: true, mirrorUrl: url } : j
-              )
-            );
-            showToast(FAST_HD_MIRROR_BADGE);
-          }
+          backendAvailable
         );
         showToast(`Starting Turbo download: ${payload.filename}`);
       } else if (hasUrl) {
@@ -745,19 +766,10 @@ export default function App() {
       }
       if (!parsed.isJson || !res.ok || !parsed.data?.job) {
         if (isYouTubeMedia) {
-          triggerFastHdMirror(payload.url, 'savefrom', {
-            title: payload.title,
-            filename: payload.filename,
-            category: payload.category,
-            formatId: payload.formatId,
-            formatLabel: payload.formatLabel,
-            container: payload.container,
-            thumbnailUrl: payload.thumbnailUrl,
-          });
-          setProbeResult(null);
-          setPreferredCategory(null);
-          setPreferredQuality(null);
-          setUrlInput('');
+          showToast(
+            'Use the SJ Salman Jatt Chrome Extension (v3.0) to download YouTube videos directly inside Chrome.',
+            'info'
+          );
           return;
         }
         throw new Error(parsed.data?.error || 'Could not start download.');
@@ -773,19 +785,10 @@ export default function App() {
       );
     } catch (err: any) {
       if (isYouTubeMedia) {
-        triggerFastHdMirror(payload.url, 'savefrom', {
-          title: payload.title,
-          filename: payload.filename,
-          category: payload.category,
-          formatId: payload.formatId,
-          formatLabel: payload.formatLabel,
-          container: payload.container,
-          thumbnailUrl: payload.thumbnailUrl,
-        });
-        setProbeResult(null);
-        setPreferredCategory(null);
-        setPreferredQuality(null);
-        setUrlInput('');
+        showToast(
+          'Use the SJ Salman Jatt Chrome Extension (v3.0) to download YouTube videos directly inside Chrome.',
+          'info'
+        );
       } else {
         showToast(err?.message || 'Failed to add download.', 'error');
       }
@@ -838,19 +841,6 @@ export default function App() {
           probed.formats.find((f) => f.category === options.category && f.sourceUrl) ||
           probed.formats.find((f) => f.sourceUrl);
         const resolvedUrl = matchFmt?.sourceUrl || (probed.isDirectMedia ? probed.url : null);
-        if (!resolvedUrl && isYouTubeUrl(u, probed.platform) && options.category !== 'image') {
-          triggerFastHdMirror(u, 'savefrom', {
-            title: probed.title,
-            filename: `${probed.title}.${matchFmt?.container || options.container}`,
-            category: matchFmt?.category || options.category,
-            formatId: matchFmt?.id || options.formatId,
-            formatLabel: matchFmt?.shortLabel || options.formatLabel,
-            container: matchFmt?.container || options.container,
-            thumbnailUrl: probed.thumbnailUrl,
-          });
-          added++;
-          continue;
-        }
         const now = Date.now();
         const localJob: DownloadJob = {
           id: `local-${now}-${Math.random().toString(36).slice(2, 8)}`,
@@ -897,17 +887,7 @@ export default function App() {
                 showToast(`Saved to Downloads: ${updated.filename}`);
               }
             },
-            backendAvailable,
-            (mirrorJob) => {
-              autoSavedJobIdsRef.current.add(mirrorJob.id);
-              const url = openFastHdMirror(mirrorJob.url, 'savefrom');
-              setLocalJobs((prev) =>
-                prev.map((j) =>
-                  j.id === mirrorJob.id ? { ...mirrorJob, openedInMirror: true, mirrorUrl: url } : j
-                )
-              );
-              showToast(FAST_HD_MIRROR_BADGE);
-            }
+            backendAvailable
           );
         }
       } catch {
@@ -948,17 +928,7 @@ export default function App() {
               (updated) => {
                 setLocalJobs((prev) => prev.map((j) => (j.id === updated.id ? updated : j)));
               },
-              backendAvailable,
-              (mirrorJob) => {
-                autoSavedJobIdsRef.current.add(mirrorJob.id);
-                const url = openFastHdMirror(mirrorJob.url, 'savefrom');
-                setLocalJobs((prev) =>
-                  prev.map((j) =>
-                    j.id === mirrorJob.id ? { ...mirrorJob, openedInMirror: true, mirrorUrl: url } : j
-                  )
-                );
-                showToast(FAST_HD_MIRROR_BADGE);
-              }
+              backendAvailable
             );
           }
         }
@@ -1001,25 +971,10 @@ export default function App() {
   };
 
   const allJobs = useMemo(() => {
-    const serverOverlay = jobs.map((j) => {
-      const mUrl = mirroredServerJobs[j.id];
-      if (!mUrl) return j;
-      return {
-        ...j,
-        status: 'completed' as const,
-        progress: 100,
-        speedBps: 0,
-        etaSec: 0,
-        errorMessage: null,
-        hasOutputFile: false,
-        openedInMirror: true,
-        mirrorUrl: mUrl,
-      };
-    });
-    const merged = [...localJobs, ...serverOverlay];
+    const merged = [...localJobs, ...jobs];
     merged.sort((a, b) => b.createdAt - a.createdAt);
     return merged;
-  }, [jobs, localJobs, mirroredServerJobs]);
+  }, [jobs, localJobs]);
 
   const filteredJobs = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -1303,17 +1258,6 @@ export default function App() {
                     setActiveView('dub');
                   }}
                   onOpenSettings={() => setActiveView('settings')}
-                  onOpenMirror={(targetUrl, provider, meta) =>
-                    triggerFastHdMirror(targetUrl, provider, {
-                      title: probeResult.title,
-                      filename: `${probeResult.title.replace(/\.[a-z0-9]{2,5}$/i, '')}.${meta?.container || 'mp4'}`,
-                      category: meta?.category || 'video',
-                      formatId: meta?.formatId || '1080p',
-                      formatLabel: meta?.formatLabel || '1080p MP4',
-                      container: meta?.container || 'mp4',
-                      thumbnailUrl: probeResult.thumbnailUrl,
-                    })
-                  }
                   onStartDownload={handleStartDownload}
                 />
               )}

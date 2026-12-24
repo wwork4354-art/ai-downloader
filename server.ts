@@ -59,15 +59,33 @@ const DATA_DIR = path.resolve(os.tmpdir(), 'velograb-storage');
 const JOBS_DIR = path.join(DATA_DIR, 'jobs');
 const CONVERTS_DIR = path.join(DATA_DIR, 'converts');
 const DUBS_DIR = path.join(DATA_DIR, 'dubs');
+const MUX_DIR = path.join(DATA_DIR, 'mux');
 const MAX_UPLOAD_BYTES = 250 * 1024 * 1024; // 250 MB local converter cap
 const MAX_DUB_UPLOAD_BYTES = 100 * 1024 * 1024; // 100 MB dubbing upload cap
 const MAX_DUB_URL_BYTES = 60 * 1024 * 1024; // 60 MB direct URL sample cap
+const MAX_MUX_VIDEO_BYTES = 350 * 1024 * 1024; // 350 MB extension video track cap
+const MAX_MUX_AUDIO_BYTES = 100 * 1024 * 1024; // 100 MB extension audio track cap
 const MAX_THUMB_BYTES = 5 * 1024 * 1024;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 fs.mkdirSync(JOBS_DIR, { recursive: true });
 fs.mkdirSync(CONVERTS_DIR, { recursive: true });
 fs.mkdirSync(DUBS_DIR, { recursive: true });
+fs.mkdirSync(MUX_DIR, { recursive: true });
+
+interface MuxSessionRecord {
+  id: string;
+  dir: string;
+  videoPath: string | null;
+  audioPath: string | null;
+  outputPath: string | null;
+  filename: string;
+  mode: 'mp4' | 'mp3';
+  createdAt: number;
+  expiresAt: number;
+}
+
+const muxSessions = new Map<string, MuxSessionRecord>();
 
 interface DubRecord {
   id: string;
@@ -1684,6 +1702,211 @@ async function startServer() {
 
   app.get('/api/integration/salman-jatt-pc-setup.zip', sendPcSetupZip);
   app.get('/api/integration/ai-downloader-pc-setup.zip', sendPcSetupZip);
+
+  // In-browser Chrome Extension FFmpeg muxing endpoints (video+audio -> single MP4 or MP3)
+  const setMuxCors = (req: Request, res: Response) => {
+    const reqOrigin = String(req.headers.origin || '');
+    if (reqOrigin && (reqOrigin.startsWith('chrome-extension://') || reqOrigin.startsWith('moz-extension://') || /^https?:\/\//i.test(reqOrigin))) {
+      res.setHeader('Access-Control-Allow-Origin', reqOrigin);
+    } else {
+      res.setHeader('Access-Control-Allow-Origin', '*');
+    }
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-Filename');
+    res.setHeader('Access-Control-Max-Age', '600');
+  };
+
+  const cleanupMuxSession = (id: string) => {
+    const rec = muxSessions.get(id);
+    if (!rec) return;
+    muxSessions.delete(id);
+    try {
+      fs.rmSync(rec.dir, { recursive: true, force: true });
+    } catch {
+      // Ignore cleanup errors
+    }
+  };
+
+  setInterval(() => {
+    const now = Date.now();
+    for (const [id, rec] of muxSessions.entries()) {
+      if (rec.expiresAt <= now) cleanupMuxSession(id);
+    }
+  }, 60_000).unref?.();
+
+  const pipeBodyToFile = (req: Request, destPath: string, maxBytes: number): Promise<number> =>
+    new Promise((resolve, reject) => {
+      let bytes = 0;
+      let aborted = false;
+      const ws = fs.createWriteStream(destPath);
+      const fail = (err: Error) => {
+        if (aborted) return;
+        aborted = true;
+        ws.destroy();
+        try { fs.rmSync(destPath, { force: true }); } catch {}
+        reject(err);
+      };
+      req.on('data', (chunk: Buffer) => {
+        bytes += chunk.length;
+        if (bytes > maxBytes) {
+          fail(new Error('Uploaded stream exceeds size limit.'));
+          req.destroy();
+        }
+      });
+      req.on('error', (err) => fail(err instanceof Error ? err : new Error('Upload failed.')));
+      ws.on('error', (err) => fail(err instanceof Error ? err : new Error('Disk write failed.')));
+      ws.on('finish', () => {
+        if (!aborted) resolve(bytes);
+      });
+      req.pipe(ws);
+    });
+
+  app.options('/api/mux/*', (req, res) => {
+    setMuxCors(req, res);
+    res.status(204).end();
+  });
+
+  app.post('/api/mux/session', (req, res) => {
+    setMuxCors(req, res);
+    const body = (req.body || {}) as { title?: string; mode?: string };
+    const mode: 'mp4' | 'mp3' = body.mode === 'mp3' ? 'mp3' : 'mp4';
+    const rawTitle = sanitizeFilename(String(body.title || 'Salman-Jatt-Video').replace(/\.[a-z0-9]{2,5}$/i, ''));
+    const id = crypto.randomUUID();
+    const dir = resolveSafeChildPath(MUX_DIR, id);
+    fs.mkdirSync(dir, { recursive: true });
+    const now = Date.now();
+    const rec: MuxSessionRecord = {
+      id,
+      dir,
+      videoPath: null,
+      audioPath: null,
+      outputPath: null,
+      filename: `${rawTitle}.${mode}`,
+      mode,
+      createdAt: now,
+      expiresAt: now + 15 * 60_000,
+    };
+    muxSessions.set(id, rec);
+    res.status(201).json({ id, filename: rec.filename, mode });
+  });
+
+  app.put('/api/mux/:id/video', async (req, res) => {
+    setMuxCors(req, res);
+    const { id } = req.params;
+    if (!UUID_RE.test(id)) return res.status(400).json({ error: 'Invalid session ID.' });
+    const rec = muxSessions.get(id);
+    if (!rec) return res.status(404).json({ error: 'Mux session expired.' });
+    const dest = resolveSafeChildPath(rec.dir, 'video.track');
+    try {
+      const sizeBytes = await pipeBodyToFile(req, dest, MAX_MUX_VIDEO_BYTES);
+      if (sizeBytes < 1024) {
+        fs.rmSync(dest, { force: true });
+        return res.status(400).json({ error: 'Empty video track received.' });
+      }
+      rec.videoPath = dest;
+      rec.expiresAt = Date.now() + 15 * 60_000;
+      return res.json({ ok: true, sizeBytes });
+    } catch (err: any) {
+      return res.status(413).json({ error: err?.message || 'Video upload failed.' });
+    }
+  });
+
+  app.put('/api/mux/:id/audio', async (req, res) => {
+    setMuxCors(req, res);
+    const { id } = req.params;
+    if (!UUID_RE.test(id)) return res.status(400).json({ error: 'Invalid session ID.' });
+    const rec = muxSessions.get(id);
+    if (!rec) return res.status(404).json({ error: 'Mux session expired.' });
+    const dest = resolveSafeChildPath(rec.dir, 'audio.track');
+    try {
+      const sizeBytes = await pipeBodyToFile(req, dest, MAX_MUX_AUDIO_BYTES);
+      if (sizeBytes < 512) {
+        fs.rmSync(dest, { force: true });
+        return res.status(400).json({ error: 'Empty audio track received.' });
+      }
+      rec.audioPath = dest;
+      rec.expiresAt = Date.now() + 15 * 60_000;
+      return res.json({ ok: true, sizeBytes });
+    } catch (err: any) {
+      return res.status(413).json({ error: err?.message || 'Audio upload failed.' });
+    }
+  });
+
+  app.post('/api/mux/:id/merge', async (req, res) => {
+    setMuxCors(req, res);
+    const { id } = req.params;
+    if (!UUID_RE.test(id)) return res.status(400).json({ error: 'Invalid session ID.' });
+    const rec = muxSessions.get(id);
+    if (!rec) return res.status(404).json({ error: 'Mux session expired.' });
+    const ffmpegVersion = await findFfmpegVersion();
+    if (!ffmpegVersion) {
+      return res.status(503).json({ error: 'FFmpeg is unavailable on the server.' });
+    }
+    const outputPath = resolveSafeChildPath(rec.dir, rec.filename);
+    try {
+      if (rec.mode === 'mp3') {
+        if (!rec.audioPath || !fs.existsSync(rec.audioPath)) {
+          return res.status(400).json({ error: 'Audio track is missing.' });
+        }
+        await runFfmpegConvertFile(rec.audioPath, outputPath, 'audio_320', 'audio');
+        fs.rmSync(rec.audioPath, { force: true });
+        rec.audioPath = null;
+      } else {
+        if (!rec.videoPath || !fs.existsSync(rec.videoPath) || !rec.audioPath || !fs.existsSync(rec.audioPath)) {
+          return res.status(400).json({ error: 'Both video and audio tracks are required.' });
+        }
+        await runFfmpegMuxStreams(rec.videoPath, rec.audioPath, outputPath);
+        fs.rmSync(rec.videoPath, { force: true });
+        fs.rmSync(rec.audioPath, { force: true });
+        rec.videoPath = null;
+        rec.audioPath = null;
+      }
+      const stat = fs.statSync(outputPath);
+      if (stat.size < 4096) {
+        fs.rmSync(outputPath, { force: true });
+        return res.status(500).json({ error: 'Merged output file is unexpectedly empty.' });
+      }
+      rec.outputPath = outputPath;
+      rec.expiresAt = Date.now() + 10 * 60_000;
+      return res.json({
+        ok: true,
+        downloadUrl: `/api/mux/${id}/file`,
+        filename: rec.filename,
+        sizeBytes: stat.size,
+      });
+    } catch (err: any) {
+      return res.status(500).json({ error: err?.message || 'FFmpeg merge failed.' });
+    }
+  });
+
+  app.get('/api/mux/:id/file', (req, res) => {
+    setMuxCors(req, res);
+    const { id } = req.params;
+    if (!UUID_RE.test(id)) return res.status(400).json({ error: 'Invalid session ID.' });
+    const rec = muxSessions.get(id);
+    if (!rec || !rec.outputPath || !fs.existsSync(rec.outputPath)) {
+      return res.status(404).json({ error: 'Merged file expired or not found.' });
+    }
+    const stat = fs.statSync(rec.outputPath);
+    const safeName = sanitizeFilename(rec.filename, 'Salman-Jatt-Video.mp4');
+    res.setHeader('Content-Type', rec.mode === 'mp3' ? 'audio/mpeg' : 'video/mp4');
+    res.setHeader('Content-Length', String(stat.size));
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="${safeName.replace(/"/g, '')}"; filename*=UTF-8''${encodeURIComponent(safeName)}`
+    );
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'no-store');
+    const stream = fs.createReadStream(rec.outputPath);
+    stream.on('error', () => {
+      if (!res.headersSent) res.status(500).end();
+    });
+    res.on('finish', () => {
+      setTimeout(() => cleanupMuxSession(id), 120_000).unref?.();
+    });
+    stream.pipe(res);
+  });
 
   // Serve favicon and webmanifest explicitly so browsers never log 404 or MIME errors
   app.get('/favicon.ico', (_req, res) => {

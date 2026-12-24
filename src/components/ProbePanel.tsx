@@ -6,7 +6,6 @@ import {
   ChevronUp,
   Copy,
   Download,
-  ExternalLink,
   Film,
   Image as ImageIcon,
   Languages,
@@ -20,7 +19,8 @@ import {
 import type { FormatOption, MediaCategory, ProbeResult } from '../types';
 import { formatBytes, formatDuration, getPlatformMeta, thumbProxyUrl } from '../lib/format';
 import { fetchDirectStreamAndSave } from '../lib/saveFile';
-import { isYouTubeUrl, openFastHdMirror, type MirrorProvider } from '../lib/youtubeMirror';
+import { isYouTubeUrl } from '../lib/youtubeMirror';
+import { downloadExtensionZip } from '../lib/extensionBuilder';
 import { PlatformIcon } from './PlatformIcon';
 
 interface ProbePanelProps {
@@ -32,16 +32,6 @@ interface ProbePanelProps {
   onClose: () => void;
   onOpenDub?: (url: string) => void;
   onOpenSettings?: () => void;
-  onOpenMirror?: (
-    url: string,
-    provider?: MirrorProvider,
-    meta?: {
-      category?: MediaCategory;
-      formatId?: string;
-      formatLabel?: string;
-      container?: string;
-    }
-  ) => void;
   onStartDownload: (payload: {
     url: string;
     resolvedUrl: string | null;
@@ -71,7 +61,6 @@ export function ProbePanel({
   onClose,
   onOpenDub,
   onOpenSettings,
-  onOpenMirror,
   onStartDownload,
 }: ProbePanelProps) {
   const isYouTubeProbe = isYouTubeUrl(probe.url, probe.platform);
@@ -323,29 +312,10 @@ function formatHeightRank(fmt: FormatOption): number {
         ];
 
   const isYouTube = isYouTubeProbe;
-  const triggerMirror = (provider: MirrorProvider = 'savefrom') => {
-    if (onOpenMirror) {
-      onOpenMirror(probe.url, provider, {
-        category: selectedCategory === 'image' ? 'video' : selectedCategory,
-        formatId: activeFormat?.category === 'image' ? '1080p' : activeFormat?.id || '1080p',
-        formatLabel:
-          activeFormat?.category === 'image'
-            ? '1080p MP4'
-            : activeFormat?.shortLabel || '1080p MP4',
-        container:
-          activeFormat?.category === 'image'
-            ? 'mp4'
-            : activeFormat?.container || (selectedCategory === 'audio' ? 'mp3' : 'mp4'),
-      });
-    } else {
-      openFastHdMirror(probe.url, provider);
-    }
-  };
-  const needsYouTubeMirrorHint =
+  const needsExtensionHint =
     isYouTube &&
     (selectedCategory === 'video' || selectedCategory === 'audio') &&
-    (!activeFormat?.sourceUrl ||
-      (!activeFormat?.directMatch && (activeFormat?.id === '2160p' || activeFormat?.id === '1080p')));
+    (!activeFormat?.sourceUrl || !probe.canDownloadDirectly);
   const needsToolWarning =
     !isYouTube && activeFormat?.needsTool && !ytdlpAvailable && !activeFormat.sourceUrl;
 
@@ -583,32 +553,23 @@ function formatHeightRank(fmt: FormatOption): number {
             })}
           </div>
 
-          {/* Clean 1-click Fast HD Mirror bar for YouTube 1080p / 4K / blocked browser streams */}
-          {isYouTube && (needsYouTubeMirrorHint || !probe.canDownloadDirectly) && (
+          {/* Direct In-YouTube IDM Extension notice (never opens external websites) */}
+          {isYouTube && needsExtensionHint && (
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-lg border border-blue-500/30 bg-blue-500/8 px-3.5 py-2.5 text-xs text-blue-800 dark:text-blue-200">
               <div className="flex items-start gap-2 min-w-0">
-                <ExternalLink className="h-4 w-4 shrink-0 mt-0.5 text-blue-600 dark:text-blue-400" />
+                <Download className="h-4 w-4 shrink-0 mt-0.5 text-blue-600 dark:text-blue-400" />
                 <span className="leading-relaxed">
-                  {activeFormat?.id === '2160p' || activeFormat?.id === '1080p'
-                    ? 'YouTube Full HD 1080p & 4K opens immediately in Fast HD Mirror (SaveFrom / Cobalt) for 1-click download.'
-                    : 'Click Start Download or open Fast HD Mirror below for instant YouTube download.'}
+                  YouTube blocks cloud server IPs. Install or reload the <strong>SJ Salman Jatt</strong> Chrome Extension (v3.0) to download 4K, 1080p, 720p &amp; MP3 directly inside YouTube and inside this app — zero external websites.
                 </span>
               </div>
               <div className="flex items-center gap-1.5 shrink-0">
                 <button
                   type="button"
-                  onClick={() => triggerMirror('savefrom')}
+                  onClick={() => void downloadExtensionZip(window.location.origin)}
                   className="inline-flex items-center gap-1 rounded-md bg-blue-600 px-2.5 py-1.5 text-[11px] font-medium text-white hover:bg-blue-700 transition-colors whitespace-nowrap"
                 >
-                  <ExternalLink className="h-3 w-3" />
-                  <span>Fast HD Mirror</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => triggerMirror('cobalt')}
-                  className="inline-flex items-center gap-1 rounded-md border border-blue-500/35 bg-white/80 dark:bg-slate-900/60 px-2.5 py-1.5 text-[11px] font-medium text-blue-800 dark:text-blue-200 hover:bg-white dark:hover:bg-slate-900 transition-colors whitespace-nowrap"
-                >
-                  <span>Cobalt</span>
+                  <Download className="h-3 w-3" />
+                  <span>Get Extension (.zip)</span>
                 </button>
               </div>
             </div>
@@ -680,13 +641,12 @@ function formatHeightRank(fmt: FormatOption): number {
                       const outName = `${(filename.trim() || probe.title).replace(/\.[a-z0-9]{2,5}$/i, '')}.${activeFormat.container || 'mp4'}`;
                       await fetchDirectStreamAndSave(directStreamUrl, outName);
                     } catch (err: any) {
-                      if (isYouTube && activeFormat.category !== 'image') {
-                        triggerMirror('savefrom');
-                      } else {
-                        setDirectSaveError(
-                          err?.message || 'Could not save this stream directly. Try another quality.'
-                        );
-                      }
+                      setDirectSaveError(
+                        err?.message ||
+                          (isYouTube
+                            ? 'Install or reload the SJ Salman Jatt Chrome Extension (v3.0) for direct silent YouTube downloads.'
+                            : 'Could not save this stream directly. Try another quality.')
+                      );
                     } finally {
                       setDirectSaving(false);
                     }
