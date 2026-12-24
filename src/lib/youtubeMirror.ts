@@ -1,9 +1,9 @@
 import type { PlatformId } from '../types';
 
-export const FAST_HD_MIRROR_BADGE = 'Opened in Cobalt (No Ads)';
-export const COBALT_WEB_URL = 'https://cobalt.tools/';
+export const FAST_HD_MIRROR_BADGE = 'Opened in CnvMP3';
+export const CNVMP3_WEB_URL = 'https://cnvmp3.com/';
 
-export type MirrorProvider = 'cobalt';
+export type MirrorProvider = 'cnvmp3';
 
 export function isYouTubeUrl(url: string, platform?: PlatformId): boolean {
   if (platform === 'youtube') return true;
@@ -15,19 +15,26 @@ export function isYouTubeUrl(url: string, platform?: PlatformId): boolean {
   }
 }
 
-export function buildMirrorUrl(_rawUrl: string, _provider: MirrorProvider = 'cobalt'): string {
-  return COBALT_WEB_URL;
+export function buildMirrorUrl(_rawUrl: string, _provider: MirrorProvider = 'cnvmp3'): string {
+  return CNVMP3_WEB_URL;
 }
 
 /**
- * Opens https://cobalt.tools (open-source, zero pop-up ads) in a new tab
- * using a safe rel="noopener noreferrer" anchor click (with window.open fallback).
+ * Copies the source YouTube URL (best-effort) and opens https://cnvmp3.com/
+ * (MP3/MP4 downloader fallback) in a new tab using a safe rel="noopener noreferrer" link.
  */
 export function openFastHdMirror(
   rawUrl: string,
-  provider: MirrorProvider = 'cobalt'
+  provider: MirrorProvider = 'cnvmp3'
 ): string {
   const target = buildMirrorUrl(rawUrl, provider);
+  if (rawUrl && /^https?:\/\//i.test(rawUrl)) {
+    try {
+      void navigator.clipboard?.writeText(rawUrl).catch(() => {});
+    } catch {
+      // Clipboard may be blocked in embedded frames
+    }
+  }
   try {
     const a = document.createElement('a');
     a.href = target;

@@ -19,7 +19,7 @@ import {
 import type { FormatOption, MediaCategory, ProbeResult } from '../types';
 import { formatBytes, formatDuration, getPlatformMeta, thumbProxyUrl } from '../lib/format';
 import { fetchDirectStreamAndSave } from '../lib/saveFile';
-import { isYouTubeUrl } from '../lib/youtubeMirror';
+import { CNVMP3_WEB_URL, isYouTubeUrl, openFastHdMirror } from '../lib/youtubeMirror';
 import { downloadExtensionZip } from '../lib/extensionBuilder';
 import { PlatformIcon } from './PlatformIcon';
 
@@ -554,22 +554,30 @@ function formatHeightRank(fmt: FormatOption): number {
             })}
           </div>
 
-          {/* Direct In-YouTube IDM Extension notice (never opens external websites) */}
+          {/* YouTube fallback notice (opens CnvMP3 for MP3/MP4 when direct browser streaming is blocked) */}
           {isYouTube && needsExtensionHint && (
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-lg border border-blue-500/30 bg-blue-500/8 px-3.5 py-2.5 text-xs text-blue-800 dark:text-blue-200">
               <div className="flex items-start gap-2 min-w-0">
                 <Download className="h-4 w-4 shrink-0 mt-0.5 text-blue-600 dark:text-blue-400" />
                 <span className="leading-relaxed">
-                  YouTube blocks cloud server IPs. Install or reload the <strong>SJ Salman Jatt</strong> Chrome Extension (v4.1) for clean instant quality options on YouTube that send links straight to your live web app with zero HTTP 403 errors.
+                  YouTube blocks direct browser streaming on this video. Click <strong>Open CnvMP3</strong> (copies your link automatically) for fast MP3/MP4 download, or install the <strong>SJ Salman Jatt</strong> extension (v4.1).
                 </span>
               </div>
               <div className="flex items-center gap-1.5 shrink-0">
                 <button
                   type="button"
-                  onClick={() => void downloadExtensionZip(window.location.origin)}
+                  onClick={() => openFastHdMirror(probe.url)}
+                  title={`Copy link and open ${CNVMP3_WEB_URL}`}
                   className="inline-flex items-center gap-1 rounded-md bg-blue-600 px-2.5 py-1.5 text-[11px] font-medium text-white hover:bg-blue-700 transition-colors whitespace-nowrap"
                 >
                   <Download className="h-3 w-3" />
+                  <span>Open CnvMP3 (MP3/MP4)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void downloadExtensionZip(window.location.origin)}
+                  className="inline-flex items-center gap-1 rounded-md border border-blue-500/35 bg-white/80 dark:bg-slate-900/60 px-2.5 py-1.5 text-[11px] font-medium text-blue-800 dark:text-blue-200 hover:bg-white dark:hover:bg-slate-900 transition-colors whitespace-nowrap"
+                >
                   <span>Get Extension (.zip)</span>
                 </button>
               </div>
@@ -654,12 +662,13 @@ function formatHeightRank(fmt: FormatOption): number {
                         window.setTimeout(() => a.remove(), 2000);
                       }
                     } catch (err: any) {
-                      setDirectSaveError(
-                        err?.message ||
-                          (isYouTube
-                            ? 'Install or reload the SJ Salman Jatt Chrome Extension (v4.1) for clean zero-403 YouTube options.'
-                            : 'Could not save this stream directly. Try another quality.')
-                      );
+                      if (isYouTube && (selectedCategory === 'video' || selectedCategory === 'audio')) {
+                        openFastHdMirror(probe.url);
+                      } else {
+                        setDirectSaveError(
+                          err?.message || 'Could not save this stream directly. Try another quality.'
+                        );
+                      }
                     } finally {
                       setDirectSaving(false);
                     }

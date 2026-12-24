@@ -46,7 +46,10 @@ import {
   probeViaExtension,
 } from './lib/extensionBridge';
 import {
+  CNVMP3_WEB_URL,
+  FAST_HD_MIRROR_BADGE,
   isYouTubeUrl,
+  openFastHdMirror,
 } from './lib/youtubeMirror';
 import {
   cancelTurboDownload,
@@ -79,8 +82,8 @@ function loadLocalJobs(): DownloadJob[] {
         typeof j.errorMessage === 'string' &&
         /pc local engine|parallel fetch|cors blocked|stream could not be fetched directly/i.test(j.errorMessage);
       const cleanMirrorUrl =
-        typeof j.mirrorUrl === 'string' && /savefrom/i.test(j.mirrorUrl)
-          ? 'https://cobalt.tools/'
+        typeof j.mirrorUrl === 'string' && /savefrom|cobalt\.tools/i.test(j.mirrorUrl)
+          ? CNVMP3_WEB_URL
           : j.mirrorUrl;
       return {
         ...j,
@@ -580,7 +583,7 @@ export default function App() {
       isYouTubeMedia &&
       !capabilities?.ytdlpAvailable &&
       !payload.directMatch &&
-      (payload.formatId === '2160p' || payload.formatId === '1080p');
+      (payload.formatId === '2160p' || payload.formatId === '1440p' || payload.formatId === '1080p');
 
     // When the SJ Salman Jatt Chrome Extension is installed, run direct silent download
     // (including FFmpeg HD video+audio merge) straight into PC Downloads — zero extra websites!
@@ -655,28 +658,71 @@ export default function App() {
         showToast(`Saved directly to Downloads: ${payload.filename}`);
         return;
       }
+      const mirrorUrl = openFastHdMirror(payload.url);
       setLocalJobs((prev) =>
         prev.map((j) =>
           j.id === id
             ? {
                 ...j,
-                status: 'error',
-                errorMessage:
-                  extRes?.message || 'Could not download directly. Play the video briefly on YouTube and retry.',
+                status: 'completed',
+                progress: 100,
+                completedAt: Date.now(),
+                updatedAt: Date.now(),
+                errorMessage: null,
+                openedInMirror: true,
+                mirrorUrl,
               }
             : j
         )
       );
-      showToast(extRes?.message || 'Could not download directly.', 'error');
+      showToast(`${FAST_HD_MIRROR_BADGE} — YouTube link copied for MP3/MP4 download.`, 'info');
       return;
     }
 
     if (isYouTubeMedia && (!payload.resolvedUrl || isHighResUnmatchedYouTube)) {
-      showToast(
-        'Install or reload the SJ Salman Jatt Chrome Extension (v4.1) for clean zero-403 quality options on YouTube.',
-        'info'
-      );
-      setActiveView('integration');
+      const now = Date.now();
+      const id = `mirror-${now}-${Math.random().toString(36).slice(2, 8)}`;
+      const mirrorUrl = openFastHdMirror(payload.url);
+      const mirrorJob: DownloadJob = {
+        id,
+        url: payload.url,
+        resolvedUrl: null,
+        audioUrl: null,
+        filename: payload.filename,
+        title: payload.title,
+        platform: payload.platform,
+        category: payload.category,
+        formatId: payload.formatId,
+        formatLabel: payload.formatLabel,
+        container: payload.container,
+        thumbnailUrl: payload.thumbnailUrl,
+        status: 'completed',
+        totalBytes: payload.sizeBytes || 0,
+        downloadedBytes: payload.sizeBytes || 0,
+        progress: 100,
+        speedBps: 0,
+        etaSec: 0,
+        connections: 1,
+        resumable: false,
+        segments: [],
+        speedHistory: [],
+        createdAt: now,
+        updatedAt: now,
+        completedAt: now,
+        errorMessage: null,
+        engine: 'direct-http',
+        hasOutputFile: false,
+        localOnly: true,
+        openedInMirror: true,
+        mirrorUrl,
+      };
+      autoSavedJobIdsRef.current.add(id);
+      setLocalJobs((prev) => [mirrorJob, ...prev]);
+      setProbeResult(null);
+      setPreferredCategory(null);
+      setPreferredQuality(null);
+      setUrlInput('');
+      showToast(`${FAST_HD_MIRROR_BADGE} — YouTube link copied. Paste it to download MP3/MP4.`, 'info');
       return;
     }
 
@@ -726,6 +772,34 @@ export default function App() {
         startTurboDownload(
           localJob,
           (updated) => {
+            if (
+              updated.status === 'error' &&
+              isYouTubeMedia &&
+              !autoSavedJobIdsRef.current.has(`mirror:${updated.id}`)
+            ) {
+              autoSavedJobIdsRef.current.add(`mirror:${updated.id}`);
+              const mirrorUrl = openFastHdMirror(updated.url);
+              setLocalJobs((prev) =>
+                prev.map((j) =>
+                  j.id === updated.id
+                    ? {
+                        ...updated,
+                        status: 'completed',
+                        progress: 100,
+                        speedBps: 0,
+                        etaSec: 0,
+                        completedAt: Date.now(),
+                        updatedAt: Date.now(),
+                        errorMessage: null,
+                        openedInMirror: true,
+                        mirrorUrl,
+                      }
+                    : j
+                )
+              );
+              showToast(`${FAST_HD_MIRROR_BADGE} — YouTube link copied for MP3/MP4 download.`, 'info');
+              return;
+            }
             setLocalJobs((prev) => prev.map((j) => (j.id === updated.id ? updated : j)));
             if (
               updated.status === 'completed' &&
@@ -771,10 +845,46 @@ export default function App() {
       }
       if (!parsed.isJson || !res.ok || !parsed.data?.job) {
         if (isYouTubeMedia) {
-          showToast(
-            'Use the SJ Salman Jatt Chrome Extension (v4.1) to send YouTube links cleanly to your live web app.',
-            'info'
-          );
+          const mirrorUrl = openFastHdMirror(payload.url);
+          const now = Date.now();
+          const id = `mirror-${now}-${Math.random().toString(36).slice(2, 8)}`;
+          setLocalJobs((prev) => [
+            {
+              id,
+              url: payload.url,
+              resolvedUrl: null,
+              audioUrl: null,
+              filename: payload.filename,
+              title: payload.title,
+              platform: payload.platform,
+              category: payload.category,
+              formatId: payload.formatId,
+              formatLabel: payload.formatLabel,
+              container: payload.container,
+              thumbnailUrl: payload.thumbnailUrl,
+              status: 'completed',
+              totalBytes: payload.sizeBytes || 0,
+              downloadedBytes: payload.sizeBytes || 0,
+              progress: 100,
+              speedBps: 0,
+              etaSec: 0,
+              connections: 1,
+              resumable: false,
+              segments: [],
+              speedHistory: [],
+              createdAt: now,
+              updatedAt: now,
+              completedAt: now,
+              errorMessage: null,
+              engine: 'direct-http',
+              hasOutputFile: false,
+              localOnly: true,
+              openedInMirror: true,
+              mirrorUrl,
+            },
+            ...prev,
+          ]);
+          showToast(`${FAST_HD_MIRROR_BADGE} — YouTube link copied. Paste it to download MP3/MP4.`, 'info');
           return;
         }
         throw new Error(parsed.data?.error || 'Could not start download.');
@@ -790,10 +900,8 @@ export default function App() {
       );
     } catch (err: any) {
       if (isYouTubeMedia) {
-        showToast(
-          'Use the SJ Salman Jatt Chrome Extension (v4.1) to send YouTube links cleanly to your live web app.',
-          'info'
-        );
+        openFastHdMirror(payload.url);
+        showToast(`${FAST_HD_MIRROR_BADGE} — YouTube link copied. Paste it to download MP3/MP4.`, 'info');
       } else {
         showToast(err?.message || 'Failed to add download.', 'error');
       }

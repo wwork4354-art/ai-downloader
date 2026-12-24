@@ -2,14 +2,14 @@
  * Cloudflare Worker entrypoint for Salman Jatt (SJ) — Deployable directly to *.workers.dev
  * Provides built-in /api/extract and /api/proxy-download streaming endpoints with
  * SSRF protection, Range support, Content-Disposition: attachment, and zero pop-up ads.
- * External mirror fallback (when needed) is strictly https://cobalt.tools/.
+ * External YouTube fallback (when direct streaming is blocked) is https://cnvmp3.com/.
  */
 
 export interface WorkerEnv {
   ASSETS?: { fetch: (request: Request) => Promise<Response> };
 }
 
-const COBALT_WEB_URL = 'https://cobalt.tools/';
+const FALLBACK_WEB_URL = 'https://cnvmp3.com/';
 const COBALT_APIS = [
   'https://api.cobalt.tools/',
   'https://cobalt-backend.canine.tools/',
@@ -240,7 +240,7 @@ async function handleExtract(request: Request): Promise<Response> {
                 directMatch: true,
               },
             ],
-            fallbackMirrorUrl: COBALT_WEB_URL,
+            fallbackMirrorUrl: FALLBACK_WEB_URL,
           });
         }
       } catch {
@@ -300,7 +300,7 @@ async function handleExtract(request: Request): Promise<Response> {
           engineUsed: 'tikwm',
           canDownloadDirectly: true,
           streams,
-          fallbackMirrorUrl: COBALT_WEB_URL,
+          fallbackMirrorUrl: FALLBACK_WEB_URL,
         });
       }
     }
@@ -334,7 +334,7 @@ async function handleExtract(request: Request): Promise<Response> {
             engineUsed: 'fxtwitter',
             canDownloadDirectly: true,
             streams,
-            fallbackMirrorUrl: COBALT_WEB_URL,
+            fallbackMirrorUrl: FALLBACK_WEB_URL,
           });
         }
       }
@@ -382,7 +382,7 @@ async function handleExtract(request: Request): Promise<Response> {
             engineUsed: 'piped',
             canDownloadDirectly: true,
             streams,
-            fallbackMirrorUrl: COBALT_WEB_URL,
+            fallbackMirrorUrl: FALLBACK_WEB_URL,
           });
         }
       }
@@ -413,7 +413,7 @@ async function handleExtract(request: Request): Promise<Response> {
             engineUsed: 'invidious',
             canDownloadDirectly: true,
             streams,
-            fallbackMirrorUrl: COBALT_WEB_URL,
+            fallbackMirrorUrl: FALLBACK_WEB_URL,
           });
         }
       }
@@ -426,19 +426,19 @@ async function handleExtract(request: Request): Promise<Response> {
         engineUsed: 'oembed',
         canDownloadDirectly: false,
         streams: [],
-        fallbackMirrorUrl: COBALT_WEB_URL,
-        note: 'Use the SJ Salman Jatt Chrome Extension (v4.1) to send this video straight to your live web app.',
+        fallbackMirrorUrl: FALLBACK_WEB_URL,
+        note: 'Direct YouTube stream blocked — open https://cnvmp3.com/ (MP3/MP4) or use the SJ Salman Jatt Chrome Extension.',
       });
     }
 
     return jsonResponse({
       ok: false,
       error: 'No direct stream extracted from this URL.',
-      fallbackMirrorUrl: COBALT_WEB_URL,
+      fallbackMirrorUrl: FALLBACK_WEB_URL,
     }, 422);
   } catch (err: any) {
     return jsonResponse(
-      { ok: false, error: err?.message || 'Invalid URL.', fallbackMirrorUrl: COBALT_WEB_URL },
+      { ok: false, error: err?.message || 'Invalid URL.', fallbackMirrorUrl: FALLBACK_WEB_URL },
       400
     );
   }

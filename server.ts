@@ -889,13 +889,13 @@ async function startServer() {
         ok: true,
         ...result,
         streams,
-        fallbackMirrorUrl: 'https://cobalt.tools/',
+        fallbackMirrorUrl: 'https://cnvmp3.com/',
       });
     } catch (err: any) {
       return res.status(400).json({
         ok: false,
         error: err?.message || 'Unable to extract media stream.',
-        fallbackMirrorUrl: 'https://cobalt.tools/',
+        fallbackMirrorUrl: 'https://cnvmp3.com/',
       });
     }
   };
