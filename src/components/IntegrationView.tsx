@@ -70,7 +70,7 @@ export function IntegrationView() {
           Connect Salman Jatt Like IDM
         </h2>
         <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-          Show the <strong className="font-medium text-slate-700 dark:text-slate-200">SJ Salman Jatt</strong> button cleanly in YouTube&apos;s top header bar — downloads 4K, 1080p, 720p &amp; MP3 directly inside YouTube and inside this app with zero extra websites or Python setup.
+          Show the <strong className="font-medium text-slate-700 dark:text-slate-200">SJ Salman Jatt</strong> button cleanly in YouTube&apos;s top header bar — opens your live Salman Jatt web app (editable <span className="font-mono text-xs">*.workers.dev</span> URL in the popup) or ad-free <span className="font-mono text-xs">cobalt.tools</span> for 1080p/4K with zero Python setup or missing <span className="font-mono text-xs">.txt</span> errors.
         </p>
       </div>
 
@@ -153,7 +153,7 @@ export function IntegrationView() {
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
             <span className="inline-flex items-center gap-1.5 text-slate-700 dark:text-slate-200 font-medium">
               <Zap className="h-3.5 w-3.5 text-blue-500" />
-              Clicking any option downloads directly inside Chrome to your PC Downloads — no pop-up ads or extra tabs
+              Clicking any option opens your live Salman Jatt web app or ad-free cobalt.tools (1080p/4K) — zero pop-up ads, zero local helper, zero .txt errors
             </span>
           </div>
           <button
@@ -190,12 +190,12 @@ export function IntegrationView() {
           </div>
 
           <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-            Adds the header-docked <strong>SJ Salman Jatt</strong> button inside YouTube (outside the video screen), detects real HD video &amp; audio streams automatically, merges 1080p/4K with FFmpeg silently, and auto-grabs <code>.exe</code>, <code>.apk</code>, <code>.zip</code>, <code>.rar</code>, <code>.iso</code>, and <code>.pdf</code> downloads — zero extra websites, zero Python scripts.
+            Adds the header-docked <strong>SJ Salman Jatt</strong> button inside YouTube (outside the video screen). Clicking 1080p/4K opens ad-free open-source <strong>cobalt.tools</strong> with your link copied; 720p, 480p, 360p, MP3, Dub &amp; social links open directly in your live Salman Jatt web app (you can change the <code>*.workers.dev</code> URL right inside the extension popup). Zero local server, zero SaveFrom, zero <code>.txt</code> errors.
           </p>
 
           <ol className="space-y-1.5 text-xs text-slate-600 dark:text-slate-400 list-decimal list-inside">
-            <li>Download and unzip <span className="font-mono text-slate-800 dark:text-slate-200">salman-jatt-extension.zip</span>.</li>
-            <li>Open <span className="font-mono text-slate-800 dark:text-slate-200">chrome://extensions</span> (or <span className="font-mono text-slate-800 dark:text-slate-200">edge://extensions</span>).</li>
+            <li>Remove any older <strong>Salman Jatt</strong> extension from <span className="font-mono text-slate-800 dark:text-slate-200">chrome://extensions</span> first.</li>
+            <li>Download and unzip the fresh v3.1.0 <span className="font-mono text-slate-800 dark:text-slate-200">salman-jatt-extension.zip</span>.</li>
             <li>Enable <strong>Developer mode</strong>, click <strong>Load unpacked</strong>, and select the unzipped folder.</li>
           </ol>
 
