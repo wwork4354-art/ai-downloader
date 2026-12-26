@@ -46,8 +46,10 @@ import {
   probeViaExtension,
 } from './lib/extensionBridge';
 import {
-  CNVMP3_WEB_URL,
-  FAST_HD_MIRROR_BADGE,
+  COBALT_WEB_URL,
+  MIRROR_COPY_TOAST,
+  deriveFilenameFromUrl,
+  isDirectDownloadUrl,
   isYouTubeUrl,
   openFastHdMirror,
 } from './lib/youtubeMirror';
@@ -65,6 +67,7 @@ import {
   clearCachedBlobUrls,
   revokeCachedBlobUrl,
   saveJobToDevice,
+  triggerAnchorDownload,
 } from './lib/saveFile';
 
 const SETTINGS_STORAGE_KEY = 'velograb.settings.v1';
@@ -82,8 +85,8 @@ function loadLocalJobs(): DownloadJob[] {
         typeof j.errorMessage === 'string' &&
         /pc local engine|parallel fetch|cors blocked|stream could not be fetched directly/i.test(j.errorMessage);
       const cleanMirrorUrl =
-        typeof j.mirrorUrl === 'string' && /savefrom|cobalt\.tools/i.test(j.mirrorUrl)
-          ? CNVMP3_WEB_URL
+        typeof j.mirrorUrl === 'string' && /savefrom|cnvmp3/i.test(j.mirrorUrl)
+          ? COBALT_WEB_URL
           : j.mirrorUrl;
       return {
         ...j,
@@ -576,6 +579,60 @@ export default function App() {
     directMatch?: boolean;
     startImmediately: boolean;
   }) => {
+    // Requirement 3: Direct .mp4/.mp3/.pdf/.zip or Internet Archive (archive.org) links
+    // trigger an instant <a download> straight to Downloads without opening any external tab.
+    const directCandidate = payload.resolvedUrl || payload.url;
+    if (
+      payload.startImmediately &&
+      !isYouTubeUrl(directCandidate) &&
+      isDirectDownloadUrl(directCandidate)
+    ) {
+      const outName = payload.filename || deriveFilenameFromUrl(directCandidate, 'download.mp4');
+      triggerAnchorDownload(directCandidate, outName);
+      const now = Date.now();
+      const id = `direct-${now}-${Math.random().toString(36).slice(2, 8)}`;
+      const directJob: DownloadJob = {
+        id,
+        url: payload.url,
+        resolvedUrl: directCandidate,
+        audioUrl: null,
+        filename: outName,
+        title: payload.title || outName,
+        platform: payload.platform,
+        category: payload.category,
+        formatId: payload.formatId,
+        formatLabel: payload.formatLabel,
+        container: payload.container,
+        thumbnailUrl: payload.thumbnailUrl,
+        status: 'completed',
+        totalBytes: payload.sizeBytes || 0,
+        downloadedBytes: payload.sizeBytes || 0,
+        progress: 100,
+        speedBps: 0,
+        etaSec: 0,
+        connections: 1,
+        resumable: true,
+        segments: [],
+        speedHistory: [],
+        createdAt: now,
+        updatedAt: now,
+        completedAt: now,
+        errorMessage: null,
+        engine: 'direct-http',
+        hasOutputFile: true,
+        localOnly: true,
+        openedInMirror: false,
+      };
+      autoSavedJobIdsRef.current.add(id);
+      setLocalJobs((prev) => [directJob, ...prev]);
+      setProbeResult(null);
+      setPreferredCategory(null);
+      setPreferredQuality(null);
+      setUrlInput('');
+      showToast(`Downloading directly to Downloads: ${outName}`);
+      return;
+    }
+
     const isYouTubeMedia =
       isYouTubeUrl(payload.url, payload.platform) &&
       (payload.category === 'video' || payload.category === 'audio');
@@ -675,7 +732,7 @@ export default function App() {
             : j
         )
       );
-      showToast(`${FAST_HD_MIRROR_BADGE} — YouTube link copied for MP3/MP4 download.`, 'info');
+      showToast(MIRROR_COPY_TOAST, 'info');
       return;
     }
 
@@ -722,7 +779,7 @@ export default function App() {
       setPreferredCategory(null);
       setPreferredQuality(null);
       setUrlInput('');
-      showToast(`${FAST_HD_MIRROR_BADGE} — YouTube link copied. Paste it to download MP3/MP4.`, 'info');
+      showToast(MIRROR_COPY_TOAST, 'info');
       return;
     }
 
@@ -797,7 +854,7 @@ export default function App() {
                     : j
                 )
               );
-              showToast(`${FAST_HD_MIRROR_BADGE} — YouTube link copied for MP3/MP4 download.`, 'info');
+              showToast(MIRROR_COPY_TOAST, 'info');
               return;
             }
             setLocalJobs((prev) => prev.map((j) => (j.id === updated.id ? updated : j)));
@@ -884,7 +941,7 @@ export default function App() {
             },
             ...prev,
           ]);
-          showToast(`${FAST_HD_MIRROR_BADGE} — YouTube link copied. Paste it to download MP3/MP4.`, 'info');
+          showToast(MIRROR_COPY_TOAST, 'info');
           return;
         }
         throw new Error(parsed.data?.error || 'Could not start download.');
@@ -900,8 +957,8 @@ export default function App() {
       );
     } catch (err: any) {
       if (isYouTubeMedia) {
-        openFastHdMirror(payload.url);
-        showToast(`${FAST_HD_MIRROR_BADGE} — YouTube link copied. Paste it to download MP3/MP4.`, 'info');
+        openFastHdMirror(payload.url, 'cobalt');
+        showToast(MIRROR_COPY_TOAST, 'info');
       } else {
         showToast(err?.message || 'Failed to add download.', 'error');
       }
@@ -1371,6 +1428,7 @@ export default function App() {
                     setActiveView('dub');
                   }}
                   onOpenSettings={() => setActiveView('settings')}
+                  onNotify={showToast}
                   onStartDownload={handleStartDownload}
                 />
               )}

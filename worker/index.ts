@@ -2,14 +2,14 @@
  * Cloudflare Worker entrypoint for Salman Jatt (SJ) — Deployable directly to *.workers.dev
  * Provides built-in /api/extract and /api/proxy-download streaming endpoints with
  * SSRF protection, Range support, Content-Disposition: attachment, and zero pop-up ads.
- * External YouTube fallback (when direct streaming is blocked) is https://cnvmp3.com/.
+ * External YouTube fallback (when direct streaming is blocked) is https://cobalt.tools/.
  */
 
 export interface WorkerEnv {
   ASSETS?: { fetch: (request: Request) => Promise<Response> };
 }
 
-const FALLBACK_WEB_URL = 'https://cnvmp3.com/';
+const FALLBACK_WEB_URL = 'https://cobalt.tools/';
 const COBALT_APIS = [
   'https://api.cobalt.tools/',
   'https://cobalt-backend.canine.tools/',
@@ -427,7 +427,7 @@ async function handleExtract(request: Request): Promise<Response> {
         canDownloadDirectly: false,
         streams: [],
         fallbackMirrorUrl: FALLBACK_WEB_URL,
-        note: 'Direct YouTube stream blocked — open https://cnvmp3.com/ (MP3/MP4) or use the SJ Salman Jatt Chrome Extension.',
+        note: 'Direct YouTube stream blocked — open https://cobalt.tools/ (paste copied link) or use SSYouTube / Y2Mate backup mirrors.',
       });
     }
 

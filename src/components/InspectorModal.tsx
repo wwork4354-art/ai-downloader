@@ -17,7 +17,7 @@ import {
   getPlatformMeta,
   isSafeExternalUrl,
 } from '../lib/format';
-import { FAST_HD_MIRROR_BADGE } from '../lib/youtubeMirror';
+import { FAST_HD_MIRROR_BADGE, buildMirrorUrl } from '../lib/youtubeMirror';
 import { PlatformIcon } from './PlatformIcon';
 
 interface InspectorModalProps {
@@ -261,19 +261,37 @@ export function InspectorModal({
 
           {/* Mirror or Error banner */}
           {job.openedInMirror && (
-            <div className="flex items-center justify-between gap-3 rounded-lg border border-blue-500/30 bg-blue-500/8 px-3.5 py-2.5 text-xs text-blue-700 dark:text-blue-200">
-              <span>{FAST_HD_MIRROR_BADGE} — download continues in your new tab.</span>
-              {job.mirrorUrl && (
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 rounded-lg border border-blue-500/30 bg-blue-500/8 px-3.5 py-2.5 text-xs text-blue-700 dark:text-blue-200">
+              <span>{FAST_HD_MIRROR_BADGE} — link copied; paste in the new tab or try a backup mirror.</span>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
                 <a
-                  href={job.mirrorUrl}
+                  href={buildMirrorUrl(job.url, 'cobalt')}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 font-medium text-blue-700 dark:text-blue-300 hover:underline shrink-0"
+                  className="inline-flex items-center gap-1 font-medium text-blue-700 dark:text-blue-300 hover:underline whitespace-nowrap"
                 >
-                  <span>Open Again</span>
+                  <span>Cobalt.tools</span>
                   <ExternalLink className="h-3 w-3" />
                 </a>
-              )}
+                <a
+                  href={buildMirrorUrl(job.url, 'ssyoutube')}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 font-medium text-blue-700 dark:text-blue-300 hover:underline whitespace-nowrap"
+                >
+                  <span>SSYouTube</span>
+                  <ExternalLink className="h-3 w-3" />
+                </a>
+                <a
+                  href={buildMirrorUrl(job.url, 'y2mate')}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 font-medium text-blue-700 dark:text-blue-300 hover:underline whitespace-nowrap"
+                >
+                  <span>Y2Mate</span>
+                  <ExternalLink className="h-3 w-3" />
+                </a>
+              </div>
             </div>
           )}
           {job.errorMessage && !job.openedInMirror && (

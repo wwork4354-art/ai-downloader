@@ -18,8 +18,17 @@ import {
 } from 'lucide-react';
 import type { FormatOption, MediaCategory, ProbeResult } from '../types';
 import { formatBytes, formatDuration, getPlatformMeta, thumbProxyUrl } from '../lib/format';
-import { fetchDirectStreamAndSave } from '../lib/saveFile';
-import { CNVMP3_WEB_URL, isYouTubeUrl, openFastHdMirror } from '../lib/youtubeMirror';
+import { fetchDirectStreamAndSave, triggerAnchorDownload } from '../lib/saveFile';
+import {
+  COBALT_WEB_URL,
+  MIRROR_COPY_TOAST,
+  SSYOUTUBE_WEB_URL,
+  Y2MATE_WEB_URL,
+  isDirectDownloadUrl,
+  isYouTubeUrl,
+  openFastHdMirror,
+  type MirrorProvider,
+} from '../lib/youtubeMirror';
 import { downloadExtensionZip } from '../lib/extensionBuilder';
 import { PlatformIcon } from './PlatformIcon';
 
@@ -32,6 +41,7 @@ interface ProbePanelProps {
   onClose: () => void;
   onOpenDub?: (url: string) => void;
   onOpenSettings?: () => void;
+  onNotify?: (message: string, tone?: 'info' | 'error') => void;
   onStartDownload: (payload: {
     url: string;
     resolvedUrl: string | null;
@@ -61,6 +71,7 @@ export function ProbePanel({
   onClose,
   onOpenDub,
   onOpenSettings,
+  onNotify,
   onStartDownload,
 }: ProbePanelProps) {
   const isYouTubeProbe = isYouTubeUrl(probe.url, probe.platform);
@@ -554,35 +565,57 @@ function formatHeightRank(fmt: FormatOption): number {
             })}
           </div>
 
-          {/* YouTube fallback notice (opens CnvMP3 for MP3/MP4 when direct browser streaming is blocked) */}
-          {isYouTube && needsExtensionHint && (
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-lg border border-blue-500/30 bg-blue-500/8 px-3.5 py-2.5 text-xs text-blue-800 dark:text-blue-200">
-              <div className="flex items-start gap-2 min-w-0">
-                <Download className="h-4 w-4 shrink-0 mt-0.5 text-blue-600 dark:text-blue-400" />
-                <span className="leading-relaxed">
-                  YouTube blocks direct browser streaming on this video. Click <strong>Open CnvMP3</strong> (copies your link automatically) for fast MP3/MP4 download, or install the <strong>SJ Salman Jatt</strong> extension (v4.1).
-                </span>
+          {/* Multi-server fallback notice (Primary: Cobalt.tools, Backups: SSYouTube & Y2Mate) */}
+          {isYouTube && needsExtensionHint && (() => {
+            const launchMirror = (provider: MirrorProvider) => {
+              openFastHdMirror(probe.url, provider);
+              onNotify?.(MIRROR_COPY_TOAST, 'info');
+            };
+            return (
+              <div className="flex flex-col gap-2.5 rounded-lg border border-blue-500/30 bg-blue-500/8 px-3.5 py-2.5 text-xs text-blue-800 dark:text-blue-200">
+                <div className="flex items-start gap-2 min-w-0">
+                  <Download className="h-4 w-4 shrink-0 mt-0.5 text-blue-600 dark:text-blue-400" />
+                  <span className="leading-relaxed">
+                    YouTube blocks direct browser streaming here. Choose a fast mirror below — your video link is copied automatically so you can paste &amp; download MP4/MP3 in one step.
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => launchMirror('cobalt')}
+                    title={`Copy link and open ${COBALT_WEB_URL}`}
+                    className="inline-flex items-center gap-1 rounded-md bg-blue-600 px-2.5 py-1.5 text-[11px] font-medium text-white hover:bg-blue-700 transition-colors whitespace-nowrap"
+                  >
+                    <Download className="h-3 w-3" />
+                    <span>Primary: Cobalt.tools</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => launchMirror('ssyoutube')}
+                    title={`Open transformed ${SSYOUTUBE_WEB_URL} link`}
+                    className="inline-flex items-center gap-1 rounded-md border border-blue-500/35 bg-white/85 dark:bg-slate-900/65 px-2.5 py-1.5 text-[11px] font-medium text-blue-800 dark:text-blue-200 hover:bg-white dark:hover:bg-slate-900 transition-colors whitespace-nowrap"
+                  >
+                    <span>Backup: SSYouTube</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => launchMirror('y2mate')}
+                    title={`Copy link and open ${Y2MATE_WEB_URL}`}
+                    className="inline-flex items-center gap-1 rounded-md border border-blue-500/35 bg-white/85 dark:bg-slate-900/65 px-2.5 py-1.5 text-[11px] font-medium text-blue-800 dark:text-blue-200 hover:bg-white dark:hover:bg-slate-900 transition-colors whitespace-nowrap"
+                  >
+                    <span>Backup: Y2Mate</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void downloadExtensionZip(window.location.origin)}
+                    className="inline-flex items-center gap-1 rounded-md border border-slate-300/80 dark:border-slate-700 bg-white/70 dark:bg-slate-900/50 px-2.5 py-1.5 text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-900 transition-colors whitespace-nowrap"
+                  >
+                    <span>Get Extension (.zip)</span>
+                  </button>
+                </div>
               </div>
-              <div className="flex items-center gap-1.5 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => openFastHdMirror(probe.url)}
-                  title={`Copy link and open ${CNVMP3_WEB_URL}`}
-                  className="inline-flex items-center gap-1 rounded-md bg-blue-600 px-2.5 py-1.5 text-[11px] font-medium text-white hover:bg-blue-700 transition-colors whitespace-nowrap"
-                >
-                  <Download className="h-3 w-3" />
-                  <span>Open CnvMP3 (MP3/MP4)</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void downloadExtensionZip(window.location.origin)}
-                  className="inline-flex items-center gap-1 rounded-md border border-blue-500/35 bg-white/80 dark:bg-slate-900/60 px-2.5 py-1.5 text-[11px] font-medium text-blue-800 dark:text-blue-200 hover:bg-white dark:hover:bg-slate-900 transition-colors whitespace-nowrap"
-                >
-                  <span>Get Extension (.zip)</span>
-                </button>
-              </div>
-            </div>
-          )}
+            );
+          })()}
 
           {/* Non-YouTube notice when a direct stream is unavailable */}
           {!isYouTube && (needsToolWarning || (probe.note && !probe.canDownloadDirectly) || directSaveError) && (
@@ -595,15 +628,36 @@ function formatHeightRank(fmt: FormatOption): number {
                     `${probe.platformName} direct stream could not be extracted. Switch to Image above for the cover thumbnail, or add a personal Cobalt API URL in Settings.`}
                 </span>
               </div>
-              <div className="flex items-center gap-1.5 shrink-0">
+              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    openFastHdMirror(probe.url, 'cobalt');
+                    onNotify?.(MIRROR_COPY_TOAST, 'info');
+                  }}
+                  className="inline-flex items-center gap-1 rounded-md bg-blue-600 px-2.5 py-1.5 text-[11px] font-medium text-white hover:bg-blue-700 transition-colors whitespace-nowrap"
+                >
+                  <Download className="h-3 w-3" />
+                  <span>Cobalt.tools</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    openFastHdMirror(probe.url, 'y2mate');
+                    onNotify?.(MIRROR_COPY_TOAST, 'info');
+                  }}
+                  className="inline-flex items-center gap-1 rounded-md border border-amber-500/35 bg-white/80 dark:bg-slate-900/60 px-2.5 py-1.5 text-[11px] font-medium text-amber-900 dark:text-amber-200 hover:bg-white dark:hover:bg-slate-900 transition-colors whitespace-nowrap"
+                >
+                  <span>Y2Mate</span>
+                </button>
                 {onOpenSettings && (
                   <button
                     type="button"
                     onClick={onOpenSettings}
-                    className="inline-flex items-center gap-1.5 rounded-md bg-blue-600 px-2.5 py-1.5 text-[11px] font-medium text-white hover:bg-blue-700 transition-colors whitespace-nowrap"
+                    className="inline-flex items-center gap-1.5 rounded-md border border-amber-500/35 bg-white/80 dark:bg-slate-900/60 px-2.5 py-1.5 text-[11px] font-medium text-amber-900 dark:text-amber-200 hover:bg-white dark:hover:bg-slate-900 transition-colors whitespace-nowrap"
                   >
                     <Settings2 className="h-3 w-3" />
-                    <span>Open Settings</span>
+                    <span>Settings</span>
                   </button>
                 )}
                 {needsToolWarning && (
@@ -648,22 +702,23 @@ function formatHeightRank(fmt: FormatOption): number {
                     setDirectSaveError(null);
                     try {
                       const outName = `${(filename.trim() || probe.title).replace(/\.[a-z0-9]{2,5}$/i, '')}.${activeFormat.container || 'mp4'}`;
+                      // Direct .mp4/.mp3/.pdf/.zip or archive.org links trigger instant <a download> with no new tab
+                      if (!isYouTube && isDirectDownloadUrl(directStreamUrl)) {
+                        triggerAnchorDownload(directStreamUrl, outName);
+                        onNotify?.(`Downloading directly to Downloads: ${outName}`, 'info');
+                        return;
+                      }
                       try {
                         await fetchDirectStreamAndSave(directStreamUrl, outName);
                       } catch {
                         // Fall back cleanly to built-in SSRF-safe /api/proxy-download (Content-Disposition: attachment)
                         const proxyHref = `/api/proxy-download?url=${encodeURIComponent(directStreamUrl)}&filename=${encodeURIComponent(outName)}`;
-                        const a = document.createElement('a');
-                        a.href = proxyHref;
-                        a.download = outName;
-                        a.style.display = 'none';
-                        document.body.appendChild(a);
-                        a.click();
-                        window.setTimeout(() => a.remove(), 2000);
+                        triggerAnchorDownload(proxyHref, outName);
                       }
                     } catch (err: any) {
                       if (isYouTube && (selectedCategory === 'video' || selectedCategory === 'audio')) {
-                        openFastHdMirror(probe.url);
+                        openFastHdMirror(probe.url, 'cobalt');
+                        onNotify?.(MIRROR_COPY_TOAST, 'info');
                       } else {
                         setDirectSaveError(
                           err?.message || 'Could not save this stream directly. Try another quality.'
